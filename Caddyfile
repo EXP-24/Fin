@@ -1,0 +1,39 @@
+# Public entry point. {$FINSIGHT_DOMAIN} comes from .env.prod
+# (e.g. finsight-demo.duckdns.org). Caddy obtains and renews the HTTPS
+# certificate automatically; ports 80 and 443 must be reachable.
+{$FINSIGHT_DOMAIN} {
+	encode gzip zstd
+
+	handle /api/* {
+		request_body {
+			max_size 50MB
+		}
+		reverse_proxy backend:8000 {
+			transport http {
+				read_timeout 300s
+			}
+		}
+	}
+
+	# Swagger UI. Remove these two blocks to hide the API docs.
+	handle /docs* {
+		reverse_proxy backend:8000
+	}
+	handle /openapi.json {
+		reverse_proxy backend:8000
+	}
+
+	# React SPA: unknown paths (/login, /sessions/...) fall back to index.html
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+}

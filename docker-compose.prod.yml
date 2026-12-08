@@ -1,0 +1,100 @@
+# Production / public-demo stack: one machine, everything behind Caddy (HTTPS).
+#
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+#
+# Only Caddy publishes ports (80/443). Postgres, Qdrant and Redis are reachable
+# solely on the internal Docker network — never expose them to the Internet.
+
+name: finsight-prod   # fixed project name -> volumes are finsight-prod_<name>
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  web:
+    build:
+      context: .
+      target: web
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      FINSIGHT_DOMAIN: ${FINSIGHT_DOMAIN:?set FINSIGHT_DOMAIN in .env.prod}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - backend
+    logging: *logging
+
+  backend:
+    build:
+      context: .
+      target: backend
+    restart: unless-stopped
+    env_file: .env.prod
+    environment:
+      DATABASE_URL: postgresql+psycopg://finsight:${POSTGRES_PASSWORD}@postgres:5432/finsight
+      QDRANT_URL: http://qdrant:6333
+      REDIS_URL: redis://redis:6379/0
+      FINAI_COOKIE_SECURE: "true"
+      FINSIGHT_CORS_ORIGINS: https://${FINSIGHT_DOMAIN}
+    volumes:
+      - sessions:/data/sessions   # original uploads + normalized Markdown
+      - models:/models            # FastEmbed model cache (downloaded once)
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+      redis:
+        condition: service_started
+    mem_limit: ${BACKEND_MEM_LIMIT:-6g}
+    logging: *logging
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: finsight
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.prod}
+      POSTGRES_DB: finsight
+    volumes:
+      - pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U finsight"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    logging: *logging
+
+  qdrant:
+    image: qdrant/qdrant:v1.12.4
+    restart: unless-stopped
+    volumes:
+      - qdrant:/qdrant/storage
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "60", "1", "--appendonly", "no",
+              "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - redis:/data
+    logging: *logging
+
+volumes:
+  caddy_data:
+  caddy_config:
+  sessions:
+  models:
+  pg:
+  qdrant:
+  redis:

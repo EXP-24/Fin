@@ -26,6 +26,7 @@ from ..db import Database
 from ..deps import get_db, get_files, get_memory, get_pipeline
 from ..files import FileStore
 from ..memory import ShortTermMemory
+from ..quota import chat_quota
 from ..schemas import ChatMessage, ChatRequest, ChatResponse, Citation
 from .documents import get_analysis
 
@@ -75,6 +76,7 @@ def ask(
 ):
     if not db.session_belongs_to(sid, user_id):
         raise HTTPException(status_code=404, detail="Session not found")
+    chat_quota.check(user_id)
 
     member = _is_member(db, user_id)
 

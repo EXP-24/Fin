@@ -1,0 +1,18 @@
+# Runtime dependencies for the web API only (used by the Dockerfile).
+# Excludes the PaddleOCR stack (several GB): scanned-PDF OCR is imported lazily
+# and stays disabled in production (FINSIGHT_ENABLE_API_OCR=false).
+# Full dev/OCR dependencies: requirements.txt
+pymupdf>=1.27
+pyyaml>=6.0
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+pydantic>=2.0
+httpx>=0.27
+numpy>=1.26
+fastembed>=0.4
+qdrant-client>=1.12,<1.13
+sqlalchemy>=2.0
+psycopg[binary]>=3.2
+redis>=5.0
+networkx>=3.0
