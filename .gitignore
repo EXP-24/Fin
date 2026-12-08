@@ -60,3 +60,6 @@ data/vifinqa/
 
 # editor/AI backup files
 *.bak
+
+# production secrets (template .env.prod.example is committed)
+.env.prod
