@@ -1,125 +1,264 @@
 # Finsight
 
-Upload financial documents into a **session**, then ask questions answered with
-citations grounded in those documents (RAG). Runs **CPU-only** — no GPU required.
+**Ask questions about financial reports and get answers grounded in them, with citations.**
 
-- Upload **PDF**, **Markdown (.md)** or **JSON** documents.
-  - `.md` / `.json` are indexed directly; `.json` table exports render to clean Markdown tables.
-  - `.pdf` uses its embedded text layer; scanned PDFs fall back to OCR if available.
-- **Retrieval:** multilingual dense embeddings (FastEmbed / ONNX, CPU) in **Qdrant**,
-  with an optional **cross-encoder reranker** — so an English question retrieves over
-  Vietnamese reports.
-- **Generation:** **Groq** (`llama-3.3-70b-versatile`), called over plain `httpx`.
-- **State:** **Postgres** (sessions, documents, durable chat history), **Qdrant**
-  (vectors), **Redis** (short-term conversational memory), disk (original uploads +
-  normalized Markdown).
+Finsight is a retrieval-augmented generation (RAG) app for financial documents.
+You create a **session**, upload reports (PDF, Markdown or JSON), and chat with them.
+Every answer is built from passages retrieved from *your* documents and cites them.
+It is tuned for Vietnamese financial statements (balance sheet, income statement,
+cash flow, *thuyết minh* notes) and works across languages: ask in English, retrieve
+from a Vietnamese report, get the answer in the language you asked in.
 
-> A full Vietnamese architecture/stack write-up lives in [`log_structure.md`](log_structure.md).
+The whole stack runs **CPU-only**. No GPU is needed.
 
-## Architecture
+## Features
+
+- **Session workspaces.** Each session holds its own documents and chat history.
+- **Multi-format ingestion.**
+  - `.md` is indexed as-is. `.json` table exports are rendered to Markdown tables.
+  - `.pdf` uses its embedded text layer (PyMuPDF).
+  - Scanned PDFs (no text layer) can be OCR'd with **PaddleOCR-VL**, either offline
+    (`python -m src.ocr`) or inside the API if `FINSIGHT_ENABLE_API_OCR=true`.
+- **Hybrid retrieval.** Dense multilingual embeddings plus sparse **BM25**, fused with
+  RRF in **Qdrant**. BM25 pins exact figures, account codes and years that dense
+  vectors blur.
+- **Finance-aware retrieval.**
+  - *Routing* sends a question to the right statement, note or year.
+  - *Graph-RAG* (NetworkX fact graph) fans a cross-year question out to every period.
+  - *Whole-note expansion* assembles a long *thuyết minh* note instead of fragments.
+  - Ratio questions (ROE, ROA, …) pull every statement the formula needs.
+- **MMR** diversification and an optional **cross-encoder reranker**.
+- **Grounded generation** with **Groq** (`llama-3.3-70b-versatile`). Answers carry
+  citations and stay in the user's language.
+- **Conversation memory.** Short-term context lives in Redis. Durable history lives in
+  Postgres.
+- **Accounts.** Guests can try the app right away. Registered users get scrypt-hashed
+  passwords and revocable HttpOnly cookie sessions. Data is private to its owner.
+
+## How it works
 
 ```
-frontend (React + Vite)
-        │  HTTP /api
-        ▼
-backend (FastAPI)  ──  src/serving  (sessions, uploads, chat API)
-        │              src/rag       (chunking, embeddings, Qdrant, rerank, Groq)
-        ▼
-   Postgres        Qdrant        Redis        disk
- (metadata/chat)  (vectors)   (short-term)  (uploads/processed)
+ ┌──────────────── INDEXING (on upload) ────────────────┐
+ │                                                      │
+ │  PDF / MD / JSON                                     │
+ │      │                                               │
+ │      ▼                                               │
+ │  Parse → Markdown       PyMuPDF · JSON→table · OCR   │
+ │      │                                               │
+ │      ▼                                               │
+ │  Section detection      statement / note / year      │
+ │      │                                               │
+ │      ▼                                               │
+ │  Chunking               ~1800 chars, 250 overlap     │
+ │      │                                               │
+ │      ├──► dense vector  (multilingual-e5-large)  ─┐  │
+ │      ├──► sparse vector (BM25)                   ─┼─► Qdrant
+ │      └──► financial facts ─► fact graph (NetworkX)   │
+ └──────────────────────────────────────────────────────┘
+
+ ┌──────────────── ANSWERING (on question) ─────────────┐
+ │                                                      │
+ │  Question + recent turns (Redis)                     │
+ │      │                                               │
+ │      ▼                                               │
+ │  Route to statement / note / year                    │
+ │      │                                               │
+ │      ▼                                               │
+ │  Hybrid search (dense + BM25, RRF) → 50 candidates   │
+ │      │                                               │
+ │      ▼                                               │
+ │  Graph fan-out · whole-note expansion                │
+ │      │                                               │
+ │      ▼                                               │
+ │  MMR → top 8  (→ optional reranker)                  │
+ │      │                                               │
+ │      ▼                                               │
+ │  Groq LLM → answer with citations                    │
+ │      │                                               │
+ │      ▼                                               │
+ │  Saved to Postgres + Redis                           │
+ └──────────────────────────────────────────────────────┘
+```
+
+### System architecture
+
+```
+ Browser ── React + Vite SPA
+    │  HTTP  /api   (same-origin, HttpOnly cookie)
+    ▼
+ FastAPI + Uvicorn
+    ├─ src/serving   auth, sessions, uploads, chat API
+    ├─ src/rag       chunking, embeddings, retrieval, graph, LLM
+    └─ src/ocr       PaddleOCR-VL pipeline (optional)
+    │
+    ├──► PostgreSQL   users, sessions, documents, chat history
+    ├──► Qdrant       dense + sparse vectors
+    ├──► Redis        short-term conversational memory
+    ├──► disk         original uploads + normalized Markdown
+    └──► Groq API     LLM generation
 ```
 
 ## Tech stack
 
 | Layer | Technology |
 | --- | --- |
-| Frontend | React + Vite |
-| Backend | FastAPI + Uvicorn |
-| Embeddings | FastEmbed (ONNX, CPU) — multilingual |
-| Vector DB | Qdrant |
-| Reranker | FastEmbed cross-encoder (optional) |
-| Generation | Groq (`llama-3.3-70b-versatile`) |
-| Relational store | Postgres + SQLAlchemy 2.0 |
-| Short-term memory | Redis |
-| Infra | Docker Compose |
+| Frontend | React 18, Vite 5, Tailwind CSS, React Router, react-markdown |
+| Backend | Python 3.10+, FastAPI, Uvicorn, Pydantic v2 |
+| PDF parsing | PyMuPDF |
+| OCR (optional) | PaddleOCR 3.7 / PaddleOCR-VL, PaddlePaddle (CPU), OpenCV |
+| Dense embeddings | FastEmbed (ONNX, CPU), `intfloat/multilingual-e5-large` (1024-d). Hosted alternative: `AITeamVN/Vietnamese_Embedding` via the Hugging Face Inference API |
+| Sparse embeddings | FastEmbed BM25 (`Qdrant/bm25`) |
+| Vector DB | Qdrant 1.12 |
+| Reranker (optional) | `jinaai/jina-reranker-v2-base-multilingual` via FastEmbed |
+| Knowledge graph | NetworkX |
+| LLM | Groq `llama-3.3-70b-versatile`, called over `httpx` |
+| Relational DB | PostgreSQL 16, SQLAlchemy 2.0, psycopg 3 |
+| Cache / memory | Redis 7 |
+| Infra / CI | Docker Compose, GitHub Actions, pytest |
 
-## 1. Infrastructure
+## Project structure
 
-```bash
-docker compose up -d   # Postgres + Qdrant + Redis
+```
+Finsight/
+├── frontend/          React + Vite SPA
+├── src/
+│   ├── serving/       FastAPI app: config, auth, routes, DB, ingestion, memory
+│   ├── rag/           chunking, embeddings, vector store, routing, graph, reranker, LLM
+│   ├── ocr/           PaddleOCR-VL pipeline (CLI: python -m src.ocr)
+│   ├── extraction/    financial statement extraction + validation
+│   └── analysis/      financial ratio calculator
+├── benchmark/         OCR, RAG and ViFinQA benchmarks
+├── tests/             pytest suite
+├── scripts/           maintenance scripts (re-index / migrate)
+├── configs/           OCR config
+├── docs/              auth guide, specs, deployment plan
+└── docker-compose.yml Postgres + Qdrant + Redis
 ```
 
-## 2. Configure
+## Quick start (local development)
+
+**Prerequisites:** Python 3.10+, Node.js 18+, Docker, a [Groq API key](https://console.groq.com/keys).
+
+### 1. Start the infrastructure
 
 ```bash
-cp .env.example .env        # then set GROQ_API_KEY
+docker compose up -d          # Postgres :5432 · Qdrant :6333 · Redis :6379
 ```
 
-## 3. Backend
+### 2. Configure
 
 ```bash
+cp .env.example .env          # then set GROQ_API_KEY
+```
+
+### 3. Run the backend
+
+```bash
+python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 uvicorn src.serving.app:app --reload --port 8000
 ```
 
-The first request downloads the embedding model (and the reranker, if enabled) —
-one time. Health (incl. service status): http://localhost:8000/api/health · Docs: `/docs`
+At startup the backend creates the database tables and the Qdrant collection. It
+also downloads and warms up the embedding model. The download happens once.
 
-## 4. Frontend
+- Health check: http://localhost:8000/api/health
+- API docs (Swagger): http://localhost:8000/docs
+
+### 4. Run the frontend
 
 ```bash
 cd frontend
 npm install
-npm run dev          # http://localhost:5173 (proxies /api to :8000)
+npm run dev                   # http://localhost:5173, proxies /api to :8000
 ```
 
-Open http://localhost:5173 — create a session, open it, upload documents, and chat.
+Open http://localhost:5173. Create a session, upload a report, and ask a question.
 
-## Model & memory tuning
-
-Because everything runs CPU-only, the models live in RAM. The defaults favor
-quality; you can trade quality for a smaller footprint in `.env`:
-
-| Setting | Quality default | Lighter (low-RAM) |
-| --- | --- | --- |
-| `FINSIGHT_EMBED_MODEL` | `intfloat/multilingual-e5-large` | `sentence-transformers/paraphrase-multilingual-mpnet-base-v2` |
-| `FINSIGHT_EMBED_DIM` | `1024` | `768` |
-| `FINSIGHT_USE_RERANKER` | `true` | `false` |
-
-The quality config uses ~3 GB; the lighter one (mpnet 768-dim, reranker off) uses
-~1.5 GB. An even smaller embedder is `paraphrase-multilingual-MiniLM-L12-v2` (384-dim).
-
-> Changing the embedding model changes the **vector dimension** — drop and recreate
-> the Qdrant collection, then re-index your documents (`scripts/migrate_to_postgres.py`).
-
-## Migrating older file-based sessions
-
-If you used the earlier prototype (JSON files + TF-IDF), re-create those sessions
-in Postgres + Qdrant from their original uploads:
+### 5. Run the tests
 
 ```bash
-python scripts/migrate_to_postgres.py
+pytest
 ```
 
-## Accounts
+## Configuration
 
-Open `/login` on the frontend to register or sign in. Accounts are persisted in
-PostgreSQL, passwords are salted scrypt hashes, and login uses revocable HttpOnly
-cookies. Sessions, documents and chat are private to their owner. See
-[`docs/auth.md`](docs/auth.md) for setup, API details, legacy-session behavior and tests.
+All settings come from environment variables (or `.env`). See
+[`.env.example`](.env.example) for the full list. The most important ones:
 
-## Session API
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `GROQ_API_KEY` | (none, required) | LLM access |
+| `GROQ_MODEL` | `llama-3.3-70b-versatile` | Generation model |
+| `DATABASE_URL` / `QDRANT_URL` / `REDIS_URL` | localhost | Service endpoints |
+| `FINSIGHT_EMBED_BACKEND` | `local` | `local` = FastEmbed on CPU; `api` = Hugging Face Inference API (needs `HF_API_TOKEN`) |
+| `FINSIGHT_EMBED_MODEL` / `FINSIGHT_EMBED_DIM` | `multilingual-e5-large` / `1024` | Local dense model |
+| `FINSIGHT_USE_HYBRID` | `true` | Dense + BM25 hybrid search |
+| `FINSIGHT_USE_RERANKER` | `false` | Cross-encoder reranking (heaviest CPU stage) |
+| `FINSIGHT_USE_ROUTING` / `FINSIGHT_USE_GRAPH` | `true` | Finance-aware routing / Graph-RAG |
+| `FINSIGHT_ENABLE_API_OCR` | `false` | Run OCR inside the API for scanned PDFs (loads a 3–5 GB model) |
+| `FINSIGHT_TOP_K` / `FINSIGHT_RETRIEVE_CANDIDATES` | `8` / `50` | Chunks sent to the LLM / candidates before MMR |
+| `FINSIGHT_MAX_UPLOAD_MB` | `50` | Upload size limit |
+| `FINSIGHT_CORS_ORIGINS` | localhost:5173 | Allowed browser origins |
+| `FINAI_COOKIE_SECURE` | `false` | Set `true` when served over HTTPS |
+
+### Memory footprint
+
+The models run in RAM, so pick a profile that fits your machine:
+
+| Profile | Settings | Approx. RAM (models) |
+| --- | --- | --- |
+| Quality | e5-large (1024-d), reranker on | ~3 GB |
+| Default | e5-large (1024-d), reranker off | ~2.2 GB |
+| Light | `paraphrase-multilingual-mpnet-base-v2` (768-d), reranker off | ~1.5 GB |
+| Hosted | `FINSIGHT_EMBED_BACKEND=api` | lowest (dense embedding runs off the box) |
+
+> **Changing the embedding model changes the vectors.** If the dimension changes,
+> drop and recreate the Qdrant collection. Either way, re-upload your documents so
+> they are embedded with the new model.
+
+### Scanned PDFs
+
+By default the API rejects scanned PDFs, because loading PaddleOCR-VL into the API
+process can exhaust RAM. Use one of these instead:
+
+1. **Offline:** run `python -m src.ocr ...`, then upload the resulting Markdown/JSON.
+2. **In the API:** set `FINSIGHT_ENABLE_API_OCR=true` on a machine with plenty of RAM
+   (or a GPU).
+
+## API reference
 
 | Method | Path | Purpose |
 | --- | --- | --- |
+| `POST` | `/api/auth/guest` | Start or resume a guest session |
+| `POST` | `/api/auth/register` | Register (keeps the guest's sessions) |
+| `POST` | `/api/auth/login` | Sign in |
+| `POST` | `/api/auth/logout` | Sign out |
 | `POST` | `/api/sessions` | Create a session |
 | `GET` | `/api/sessions` | List sessions |
 | `GET` | `/api/sessions/{id}` | Session detail (+ documents) |
 | `DELETE` | `/api/sessions/{id}` | Delete a session |
-| `POST` | `/api/sessions/{id}/documents` | Upload a PDF/MD/JSON document |
+| `POST` | `/api/sessions/{id}/documents` | Upload a PDF / MD / JSON document |
 | `GET` | `/api/sessions/{id}/documents` | List documents |
+| `GET` | `/api/sessions/{id}/documents/{doc_id}` | Document detail / indexing status |
 | `DELETE` | `/api/sessions/{id}/documents/{doc_id}` | Remove a document |
 | `POST` | `/api/sessions/{id}/chat` | Ask a question (RAG) |
 | `GET` | `/api/sessions/{id}/chat` | Chat history |
-| `GET` | `/api/health` | Health + service status |
+| `GET` | `/api/health` | Health and service status |
+
+Interactive docs are served at `/docs`. Auth details are in [`docs/auth.md`](docs/auth.md).
+
+## Deployment
+
+See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for the plan to deploy Finsight as a
+public website: a single VPS, Docker Compose, a Caddy reverse proxy with automatic
+HTTPS, backups and monitoring.
+
+## Migrating from the old prototype
+
+If you used the earlier file-based prototype (JSON files + TF-IDF), rebuild those
+sessions in Postgres + Qdrant from their original uploads:
+
+```bash
+python scripts/migrate_to_postgres.py
 ```
