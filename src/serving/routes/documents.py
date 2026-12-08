@@ -29,6 +29,7 @@ from ..db import Database
 from ..deps import get_db, get_files, get_vectorstore
 from ..files import FileStore
 from ..ingest import SUPPORTED_EXTENSIONS, detect_kind, ingest_file
+from ..quota import upload_quota
 from ..schemas import DocumentInfo
 
 _YEAR_RE = re.compile(r"\b(19|20)\d{2}\b")
@@ -193,6 +194,7 @@ def upload_document(
         raise HTTPException(
             status_code=413, detail=f"File exceeds the {settings.max_upload_mb} MB limit."
         )
+    upload_quota.check(user_id)
 
     # Persist the upload and record it as "processing", then hand the heavy
     # ingest+embed work to a background task and return immediately. The client

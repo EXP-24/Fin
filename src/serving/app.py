@@ -41,7 +41,6 @@ app.include_router(auth.router)
 app.include_router(sessions.router)
 app.include_router(documents.router)
 app.include_router(chat.router)
-app.include_router(auth.router)
 
 
 @app.on_event("startup")
@@ -74,7 +73,8 @@ def health() -> dict:
         qdrant_ok = False
     return {
         "status": "ok",
-        "llm_configured": bool(settings.groq_api_key),
+        # the .env templates ship "your-groq-api-key-here": that is not a key
+        "llm_configured": bool(settings.groq_api_key) and not settings.groq_api_key.startswith("your-"),
         "model": settings.groq_model,
         "embed_backend": settings.embed_backend,
         "embed_model": settings.active_embed_model,
