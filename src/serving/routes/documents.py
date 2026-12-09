@@ -185,7 +185,7 @@ def upload_document(
     if ext not in SUPPORTED_EXTENSIONS:
         raise HTTPException(
             status_code=400,
-            detail=f"Unsupported file type '{ext}'. Allowed: PDF, Markdown, JSON.",
+            detail=f"Unsupported file type '{ext}'. Allowed: PDF, Word (.docx), Markdown, JSON.",
         )
 
     settings = get_settings()

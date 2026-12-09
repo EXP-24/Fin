@@ -32,7 +32,7 @@ class SessionDetail(SessionSummary):
 class DocumentInfo(BaseModel):
     id: str
     filename: str
-    kind: Literal["pdf", "md", "json"]
+    kind: Literal["pdf", "md", "json", "docx"]
     status: DocStatus
     progress: int = 0          # indexing progress 0-100 (meaningful while "processing")
     chunk_count: int

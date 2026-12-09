@@ -1,11 +1,13 @@
 """Turn an uploaded file into normalized Markdown for indexing.
 
-Three accepted kinds, mirroring the project's OCR->RAG flow but staying usable
+Four accepted kinds, mirroring the project's OCR->RAG flow but staying usable
 without a GPU:
 
   * ``.md``   — used as-is (the fast path you want while there is no GPU).
   * ``.json`` — rendered to readable Markdown (works for OCR-export JSON or any
                 nested structure).
+  * ``.docx`` — Word: paragraphs, headings and tables rendered to Markdown
+                (see ``docx_ingest``); legacy ``.doc`` must be re-saved.
   * ``.pdf``  — extract the embedded text layer with PyMuPDF (instant, CPU). If
                 the PDF is scanned (no text layer), fall back to the project's
                 OCR pipeline; if OCR isn't available, the document is flagged so
@@ -20,7 +22,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-SUPPORTED_EXTENSIONS = {".pdf", ".md", ".markdown", ".json"}
+SUPPORTED_EXTENSIONS = {".pdf", ".md", ".markdown", ".json", ".docx"}
 
 
 def detect_kind(filename: str) -> str:
@@ -31,6 +33,8 @@ def detect_kind(filename: str) -> str:
         return "md"
     if ext == ".json":
         return "json"
+    if ext == ".docx":
+        return "docx"
     raise ValueError(f"Unsupported file type: {ext or '(none)'}")
 
 
@@ -45,6 +49,10 @@ def ingest_file(path: Path, enable_ocr: bool = False) -> tuple[str, str]:
         return path.read_text(encoding="utf-8", errors="replace"), "markdown"
     if kind == "json":
         return _json_to_markdown(path), "json"
+    if kind == "docx":
+        from src.serving.docx_ingest import docx_to_markdown
+
+        return docx_to_markdown(path), "docx"
     return _pdf_to_markdown(path, enable_ocr=enable_ocr)
 
 

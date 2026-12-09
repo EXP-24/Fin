@@ -3,6 +3,7 @@ import { Outlet, useLocation } from "react-router-dom";
 import Sidebar from "./components/Sidebar.jsx";
 import Icon from "./components/Icon.jsx";
 import Logo from "./components/Logo.jsx";
+import GuestPromptModal from "./components/GuestPromptModal.jsx";
 import { useLanguage } from "./i18n.jsx";
 
 /** App shell: sidebar on the left (a drawer on phones), the page on the right. */
@@ -33,6 +34,7 @@ export default function App() {
           <Outlet />
         </main>
       </div>
+      <GuestPromptModal />
     </div>
   );
 }
