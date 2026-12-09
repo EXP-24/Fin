@@ -7,10 +7,7 @@ export function ConfirmProvider({ children }) {
   const [dialog, setDialog] = useState(null);
   const cancelRef = useRef(null);
 
-  const confirm = useCallback(
-    (options) => new Promise((resolve) => setDialog({ ...options, resolve })),
-    []
-  );
+  const confirm = useCallback((options) => new Promise((resolve) => setDialog({ ...options, resolve })), []);
 
   const close = useCallback((result) => {
     setDialog((current) => {
@@ -32,25 +29,26 @@ export function ConfirmProvider({ children }) {
       {children}
       {dialog && (
         <div className="fixed inset-0 z-[90] grid place-items-center p-4">
-          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => close(false)} />
-          <div role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" className="dialog-in relative w-full max-w-md rounded-2xl border border-outline-variant/60 bg-surface-container-low/95 backdrop-blur-xl p-6 shadow-2xl shadow-black/40">
-            <div className="flex items-start gap-3">
-              <span className={`material-symbols-outlined grid place-items-center w-10 h-10 rounded-xl ${dialog.danger ? "bg-error/15 text-error" : "bg-primary/15 text-primary"}`}>
-                {dialog.danger ? "delete" : "help"}
-              </span>
-              <div className="min-w-0">
-                <h2 id="confirm-title" className="text-lg font-semibold text-on-surface">{dialog.title}</h2>
-                {dialog.message && <p className="mt-1.5 text-sm text-on-surface-variant leading-relaxed">{dialog.message}</p>}
-              </div>
-            </div>
+          <div className="absolute inset-0 bg-ink/20 backdrop-blur-[2px] animate-fade-in" onClick={() => close(false)} />
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="confirm-title"
+            aria-describedby="confirm-message"
+            className="relative w-full max-w-sm rounded-3xl border border-line bg-white p-6 shadow-lift animate-fade-up"
+          >
+            <h2 id="confirm-title" className="text-[17px] font-semibold text-ink">{dialog.title}</h2>
+            {dialog.message && <p id="confirm-message" className="mt-2 text-sm leading-relaxed text-muted">{dialog.message}</p>}
             <div className="mt-6 flex justify-end gap-2">
-              <button ref={cancelRef} type="button" onClick={() => close(false)} className="h-10 px-4 rounded-lg border border-outline-variant/70 text-sm font-medium text-on-surface hover:bg-primary/10">
-                {dialog.cancelText || "Hủy"}
+              <button ref={cancelRef} type="button" onClick={() => close(false)} className="btn-ghost">
+                {dialog.cancelText || "Huỷ"}
               </button>
               <button
                 type="button"
                 onClick={() => close(true)}
-                className={`h-10 px-4 rounded-lg text-sm font-semibold ${dialog.danger ? "bg-error text-on-error hover:brightness-110" : "bg-primary text-on-primary"}`}
+                className={dialog.danger
+                  ? "btn h-10 px-4 bg-clay-ink text-white hover:bg-[#843326]"
+                  : "btn h-10 px-4 bg-sage text-white hover:bg-sage-dark"}
               >
                 {dialog.confirmText || "Xác nhận"}
               </button>

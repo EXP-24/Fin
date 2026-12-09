@@ -279,6 +279,10 @@ class RetrievedChunk:
 class RAGAnswer:
     answer: str
     sources: list[RetrievedChunk]
+    # Which branch produced the answer, for the UI's provenance label:
+    # "rag" (grounded in documents) | "chat" (general knowledge / small talk)
+    # | "out_of_scope" (refused) | "not_found" (nothing relevant retrieved).
+    mode: str = "rag"
 
 
 def _cosine(a: list[float], b: list[float]) -> float:
@@ -759,6 +763,7 @@ class RAGPipeline:
                     "hoặc tải báo cáo lên để phân tích."
                 ),
                 sources=[],
+                mode="out_of_scope",
             )
 
         if mode == "chat":
@@ -786,6 +791,7 @@ class RAGPipeline:
             return RAGAnswer(
                 answer=_chat_in_language(self.llm, messages, question, temperature=0.2, max_tokens=900),
                 sources=[],
+                mode="chat",
             )
 
         # 5. Nhánh RAG: dùng câu hỏi đã được viết lại
@@ -803,7 +809,8 @@ class RAGPipeline:
                     "Bạn hãy tải tài liệu lên hoặc cung cấp "
                     "thêm thông tin nhé."
                 ),
-                sources=[]
+                sources=[],
+                mode="not_found",
             )
 
         # 6. Xây dựng context kèm nguồn
@@ -847,7 +854,8 @@ class RAGPipeline:
         if reply is not None:
             return RAGAnswer(
                 answer=reply,
-                sources=[]
+                sources=[],
+                mode="chat",
             )
         sources = self.retrieve(session_id, question)
         if not sources:
@@ -858,6 +866,7 @@ class RAGPipeline:
                     "question."
                 ),
                 sources=[],
+                mode="not_found",
             )
 
         # The heading breadcrumb already lives inside each chunk's text, so the

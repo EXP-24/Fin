@@ -192,6 +192,8 @@ POSTGRES_PASSWORD=<chuỗi hex vừa tạo>
 GROQ_API_KEY=<key Groq>
 ```
 
+Tuỳ chọn: muốn bật nút **Đăng nhập với Google**, tạo OAuth client ID (loại *Web application*) trong Google Cloud Console → APIs & Services → Credentials, thêm `https://<FINSIGHT_DOMAIN>` vào *Authorized JavaScript origins*, rồi điền `GOOGLE_CLIENT_ID=<client id>`. Để trống thì vẫn đăng nhập bằng email bình thường.
+
 Rồi khoá file lại: `chmod 600 .env.prod`.
 
 ### 3.2 Chạy

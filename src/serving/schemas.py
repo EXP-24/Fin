@@ -58,16 +58,22 @@ class Citation(BaseModel):
     snippet: str
 
 
+# How an answer was produced, for the UI's provenance label.
+AnswerMode = Literal["calculator", "rag", "chat", "out_of_scope", "not_found"]
+
+
 class ChatMessage(BaseModel):
     role: Literal["user", "assistant"]
     content: str
     created_at: str
     citations: list[Citation] = []
+    mode: Optional[AnswerMode] = None   # assistant messages only; None for old history
 
 
 class ChatResponse(BaseModel):
     answer: str
     citations: list[Citation]
+    mode: AnswerMode = "rag"
 
 
 SessionDetail.model_rebuild()

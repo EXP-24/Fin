@@ -1,38 +1,38 @@
-import { useEffect } from "react";
-import { Outlet } from "react-router-dom";
-import Sidebar from "./components/Sidebar";
-import Header from "./components/Header";
-import Starfield from "./components/Starfield";
-import CommandPalette from "./components/CommandPalette";
-import { toggleSidebar, useSidebarCollapsed } from "./sidebar.js";
+import { useEffect, useState } from "react";
+import { Outlet, useLocation } from "react-router-dom";
+import Sidebar from "./components/Sidebar.jsx";
+import Icon from "./components/Icon.jsx";
+import Logo from "./components/Logo.jsx";
+import { useLanguage } from "./i18n.jsx";
 
+/** App shell: sidebar on the left (a drawer on phones), the page on the right. */
 export default function App() {
-  useSidebarCollapsed(); // applies the saved state to <html data-sidebar> before first paint
+  const { tr } = useLanguage();
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const { pathname } = useLocation();
 
+  useEffect(() => setDrawerOpen(false), [pathname]);
   useEffect(() => {
-    const onKey = (e) => {
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "b") {
-        e.preventDefault();
-        toggleSidebar();
-      }
-    };
+    if (!drawerOpen) return;
+    const onKey = (e) => { if (e.key === "Escape") setDrawerOpen(false); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [drawerOpen]);
 
   return (
-    <>
-      <Starfield />
-      <CommandPalette />
-      <div className="relative z-10 font-body-lg text-body-lg text-on-background min-h-screen">
-        <Sidebar />
-        <div className="pl-sidebar-width layout-shift flex flex-col min-h-screen">
-          <Header />
-          <main className="flex-1 pt-16 flex flex-col items-center">
-            <Outlet />
-          </main>
+    <div className="flex h-dvh overflow-hidden bg-canvas text-ink">
+      <Sidebar open={drawerOpen} onClose={() => setDrawerOpen(false)} />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 md:hidden">
+          <button type="button" onClick={() => setDrawerOpen(true)} className="btn-icon" aria-label={tr("Mở menu", "Open menu")}>
+            <Icon name="menu" size={20} />
+          </button>
+          <Logo size={24} withName />
         </div>
+        <main className="min-h-0 flex-1">
+          <Outlet />
+        </main>
       </div>
-    </>
+    </div>
   );
 }
