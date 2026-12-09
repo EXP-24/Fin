@@ -61,19 +61,19 @@ export default function LoginPage() {
   return (
     <div className="flex min-h-dvh flex-wrap bg-canvas text-ink">
       {/* brand side */}
-      <section className="hidden flex-1 basis-[480px] flex-col justify-between gap-12 bg-beige px-14 py-12 lg:flex">
+      <section className="hidden flex-1 basis-[480px] flex-col justify-between gap-12 bg-beige px-12 py-12 lg:flex xl:px-14 2xl:px-20 2xl:py-16">
         <Logo size={28} withName />
-        <div className="max-w-[440px] animate-fade-up">
-          <h1 className="text-[38px] font-semibold leading-[1.15] tracking-[-0.02em]">
+        <div className="max-w-[440px] animate-fade-up 2xl:max-w-[560px]">
+          <h1 className="text-balance text-[34px] font-semibold leading-[1.15] tracking-[-0.02em] xl:text-[38px] 2xl:text-[46px]">
             {tr("Hỏi đáp báo cáo tài chính, có trích dẫn rõ ràng.", "Ask your financial reports. Get cited answers.")}
           </h1>
-          <p className="mt-4 text-base leading-relaxed text-ink-soft">
+          <p className="mt-4 text-base leading-relaxed text-ink-soft 2xl:text-lg">
             {tr(
               "Tải báo cáo lên và đặt câu hỏi bằng tiếng Việt hoặc tiếng Anh. Mỗi con số đều dẫn về đúng trang trong tài liệu.",
               "Upload reports and ask in Vietnamese or English. Every figure points back to its page in the document.",
             )}
           </p>
-          <ul className="mt-8 flex flex-col gap-3.5 text-[15px] text-ink-soft">
+          <ul className="mt-8 flex flex-col gap-3.5 text-[15px] text-ink-soft 2xl:text-base">
             {[
               tr("Tính ROE, ROA, biên lợi nhuận bằng công thức, không để AI đoán số", "ROE, ROA and margins computed by formula, never guessed"),
               tr("Tự kiểm tra số học: tổng tài sản có khớp tổng nguồn vốn", "Automatic checks: do total assets equal total capital?"),
@@ -92,8 +92,8 @@ export default function LoginPage() {
       </section>
 
       {/* form side */}
-      <section className="flex flex-1 basis-[480px] items-center justify-center px-5 py-12">
-        <div className="flex w-full max-w-[380px] flex-col gap-6 animate-fade-up">
+      <section className="flex flex-1 basis-[480px] items-center justify-center px-5 py-10 pb-[max(2.5rem,env(safe-area-inset-bottom))] sm:py-12">
+        <div className="flex w-full max-w-[380px] flex-col gap-6 animate-fade-up 2xl:max-w-[420px]">
           <div className="flex items-center justify-between lg:hidden">
             <Logo size={26} withName />
           </div>

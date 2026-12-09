@@ -124,7 +124,7 @@ export default function ChatPanel({ sessionId, documents, initialPrompt, onIniti
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto scroll-soft">
-        <div className="mx-auto flex max-w-[760px] flex-col gap-7 px-5 py-8 md:px-8">
+        <div className="mx-auto flex max-w-[760px] flex-col gap-7 px-4 py-6 sm:px-6 sm:py-8 md:px-8 2xl:max-w-[840px] min-[1920px]:max-w-[920px]">
           {empty && (
             <EmptyState
               hasDocs={documents.length > 0}
@@ -219,7 +219,7 @@ function EmptyState({ hasDocs, processing, suggestions, onPick, onUploadClick })
 function UserMessage({ text }) {
   return (
     <div className="flex justify-end animate-fade-up">
-      <div className="max-w-[85%] whitespace-pre-wrap rounded-[20px] rounded-br-md bg-beige px-4 py-2.5 text-[15px] leading-relaxed text-ink">
+      <div className="max-w-[85%] whitespace-pre-wrap rounded-[20px] rounded-br-md bg-beige px-4 py-2.5 text-[15px] leading-relaxed text-ink min-[1920px]:text-base">
         {text}
       </div>
     </div>
@@ -330,7 +330,7 @@ function AssistantMessage({ message }) {
         </div>
       )}
 
-      <div className="flex h-7 items-center gap-1 opacity-0 transition-opacity duration-200 group-hover:opacity-100 focus-within:opacity-100 max-md:opacity-100">
+      <div className="flex h-7 items-center gap-1 opacity-0 transition-opacity duration-200 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
         <button type="button" onClick={copy} className="btn-icon h-7 w-auto gap-1.5 px-2 text-xs">
           <Icon name={copied ? "check" : "copy"} size={14} />
           {copied ? tr("Đã sao chép", "Copied") : tr("Sao chép", "Copy")}
@@ -361,10 +361,10 @@ function Composer({ value, onChange, onSubmit, disabled, sending, hint }) {
   }
 
   return (
-    <div className="shrink-0 px-4 pb-4 pt-2 md:px-8 md:pb-6">
+    <div className="shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 sm:px-4 sm:pb-4 md:px-8 md:pb-6">
       <form
         onSubmit={(e) => { e.preventDefault(); if (value.trim()) onSubmit(); }}
-        className="mx-auto flex max-w-[760px] items-end gap-2 rounded-[22px] border border-line bg-white p-2 pl-4 shadow-soft transition-[border-color,box-shadow] duration-200 ease-soft focus-within:border-sage-ring focus-within:shadow-[0_0_0_4px_rgba(185,201,190,0.28)]"
+        className="mx-auto flex max-w-[760px] items-end gap-2 rounded-[22px] 2xl:max-w-[840px] min-[1920px]:max-w-[920px] border border-line bg-white p-2 pl-4 shadow-soft transition-[border-color,box-shadow] duration-200 ease-soft focus-within:border-sage-ring focus-within:shadow-[0_0_0_4px_rgba(185,201,190,0.28)]"
       >
         <label htmlFor="ask" className="sr-only">{tr("Câu hỏi", "Question")}</label>
         <textarea
@@ -375,7 +375,7 @@ function Composer({ value, onChange, onSubmit, disabled, sending, hint }) {
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={onKeyDown}
           placeholder={tr("Hỏi về số liệu, chỉ số hoặc so sánh giữa các năm…", "Ask about figures, ratios or year-on-year changes…")}
-          className="max-h-[168px] min-h-[24px] flex-1 resize-none bg-transparent py-2 text-[15px] leading-6 text-ink placeholder:text-muted/70 focus:outline-none"
+          className="max-h-[168px] min-h-[24px] flex-1 resize-none bg-transparent py-2 text-base leading-6 md:text-[15px] min-[1920px]:text-base text-ink placeholder:text-muted/70 focus:outline-none"
         />
         <button
           type="submit"
@@ -388,7 +388,7 @@ function Composer({ value, onChange, onSubmit, disabled, sending, hint }) {
             : <Icon name="send" size={18} strokeWidth={2.1} />}
         </button>
       </form>
-      <p className="mx-auto mt-2 max-w-[760px] text-center text-xs text-muted">{hint}</p>
+      <p className="mx-auto mt-2 max-w-[760px] text-balance text-center text-xs text-muted">{hint}</p>
     </div>
   );
 }

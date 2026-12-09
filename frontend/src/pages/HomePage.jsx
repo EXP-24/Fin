@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, notifySessionsChanged } from "../api.js";
 import { describeUser, useAuth } from "../auth.jsx";
@@ -15,11 +15,20 @@ export default function HomePage() {
   const navigate = useNavigate();
   const toast = useToast();
   const fileRef = useRef(null);
+  const askRef = useRef(null);
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const person = describeUser(user, tr);
   const greetingName = user?.status === "member" ? person.name : "";
+
+  // grow with the text (and with a placeholder that wraps on narrow phones)
+  useLayoutEffect(() => {
+    const el = askRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [question]);
 
   async function start(files, prompt) {
     if (busy) return;
@@ -52,9 +61,9 @@ export default function HomePage() {
 
   return (
     <div className="h-full overflow-y-auto scroll-soft">
-      <div className="mx-auto flex min-h-full max-w-[680px] flex-col justify-center gap-8 px-5 py-12">
+      <div className="mx-auto flex min-h-full max-w-[680px] flex-col justify-center gap-6 px-4 py-8 sm:gap-8 sm:px-6 sm:py-12 2xl:max-w-[760px]">
         <div className="text-center animate-fade-up">
-          <h1 className="text-[28px] font-semibold tracking-[-0.02em] text-ink md:text-[32px]">
+          <h1 className="text-balance text-[24px] font-semibold leading-tight tracking-[-0.02em] text-ink sm:text-[28px] md:text-[32px] 2xl:text-[36px]">
             {greetingName ? tr(`Chào ${greetingName},`, `Hi ${greetingName},`) : tr("Xin chào,", "Hello,")}
             <span className="block text-muted">{tr("hôm nay bạn muốn phân tích gì?", "what would you like to analyse today?")}</span>
           </h1>
@@ -64,7 +73,7 @@ export default function HomePage() {
           onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
           onDragLeave={() => setDragging(false)}
           onDrop={(e) => { e.preventDefault(); setDragging(false); start(Array.from(e.dataTransfer.files || []), question.trim()); }}
-          className={`flex flex-col items-center gap-3 rounded-3xl border-[1.5px] border-dashed px-6 py-10 text-center transition-colors duration-200 ease-soft animate-fade-up
+          className={`flex flex-col items-center gap-3 rounded-3xl border-[1.5px] border-dashed px-5 py-8 text-center sm:px-6 sm:py-10 transition-colors duration-200 ease-soft animate-fade-up
             ${dragging ? "border-sage bg-sage-soft/60" : "border-line-strong bg-white/60"}`}
           style={{ animationDelay: "60ms" }}
         >
@@ -93,12 +102,13 @@ export default function HomePage() {
           <label htmlFor="home-ask" className="sr-only">{tr("Câu hỏi", "Question")}</label>
           <textarea
             id="home-ask"
+            ref={askRef}
             rows={1}
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
             onKeyDown={onKeyDown}
             placeholder={tr("Ví dụ: ROE là gì và đọc chỉ số này thế nào?", "e.g. What is ROE and how do I read it?")}
-            className="max-h-40 min-h-[24px] flex-1 resize-none bg-transparent py-2 text-[15px] leading-6 text-ink placeholder:text-muted/70 focus:outline-none"
+            className="max-h-40 min-h-[24px] flex-1 resize-none bg-transparent py-2 text-base leading-6 md:text-[15px] text-ink placeholder:text-muted/70 focus:outline-none"
           />
           <button
             type="submit"
