@@ -186,7 +186,7 @@ function EmptyState({ hasDocs, processing, suggestions, onPick, onUploadClick })
       </h2>
       <p className="max-w-md text-[15px] text-muted">
         {!hasDocs
-          ? tr("Tải lên PDF có lớp chữ, Markdown hoặc JSON. Bạn cũng có thể hỏi kiến thức tài chính chung.", "Upload a text-based PDF, Markdown or JSON. You can also ask general finance questions.")
+          ? tr("Tải lên PDF có lớp chữ, Word (.docx), Markdown hoặc JSON. Bạn cũng có thể hỏi kiến thức tài chính chung.", "Upload a text-based PDF, Word (.docx), Markdown or JSON. You can also ask general finance questions.")
           : tr("Hỏi về số liệu, chỉ số hay so sánh giữa các năm. Mỗi câu trả lời đều kèm nguồn.", "Ask about figures, ratios or year-on-year changes. Every answer cites its source.")}
       </p>
       {!hasDocs && (

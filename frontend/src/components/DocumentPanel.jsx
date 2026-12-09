@@ -6,7 +6,7 @@ import Icon from "./Icon.jsx";
 import { useToast } from "./Toast.jsx";
 import ValidationSection from "./ValidationSection.jsx";
 
-export const ACCEPT = ".pdf,.md,.markdown,.json";
+export const ACCEPT = ".pdf,.docx,.md,.markdown,.json";
 
 /** Upload several files into a session, one after another (throws on the first failure). */
 export async function uploadAll(sessionId, files) {
@@ -70,7 +70,7 @@ export default function DocumentPanel({ sessionId, documents, onChange, onUpload
           <button type="button" disabled={uploading} onClick={onPickFiles} className="btn h-9 rounded-xl border border-line bg-white px-4 text-ink hover:border-line-strong">
             {uploading ? tr("Đang tải lên…", "Uploading…") : tr("Chọn tệp", "Choose files")}
           </button>
-          <p className="text-xs text-muted">{tr("PDF có lớp chữ, Markdown, JSON", "Text-based PDF, Markdown, JSON")}</p>
+          <p className="text-xs text-muted">{tr("PDF có lớp chữ, Word (.docx), Markdown, JSON", "Text-based PDF, Word (.docx), Markdown, JSON")}</p>
         </div>
 
         {documents.length === 0 && !uploading && (

@@ -73,7 +73,7 @@ export default function HomePage() {
           </div>
           <p className="text-[15px] font-medium text-ink">{tr("Kéo thả báo cáo tài chính vào đây", "Drop financial reports here")}</p>
           <p className="max-w-sm text-[13px] text-muted">
-            {tr("PDF có lớp chữ, Markdown hoặc JSON. Tải nhiều báo cáo cùng lúc để so sánh giữa các năm hoặc các công ty.", "Text-based PDF, Markdown or JSON. Upload several reports to compare years or companies.")}
+            {tr("PDF có lớp chữ, Word (.docx), Markdown hoặc JSON. Tải nhiều báo cáo cùng lúc để so sánh giữa các năm hoặc các công ty.", "Text-based PDF, Word (.docx), Markdown or JSON. Upload several reports to compare years or companies.")}
           </p>
           <button type="button" disabled={busy} onClick={() => fileRef.current?.click()} className="btn-primary mt-1">
             {busy ? tr("Đang chuẩn bị…", "Preparing…") : tr("Chọn tệp", "Choose files")}

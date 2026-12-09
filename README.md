@@ -17,6 +17,9 @@ The whole stack runs **CPU-only**. No GPU is needed.
 - **Multi-format ingestion.**
   - `.md` is indexed as-is. `.json` table exports are rendered to Markdown tables.
   - `.pdf` uses its embedded text layer (PyMuPDF).
+  - `.docx` (Word) is read with the standard library: headings, lists and tables
+    (merged cells kept aligned) become Markdown; saved page breaks become page markers.
+    Legacy `.doc` must be re-saved as `.docx`.
   - Scanned PDFs (no text layer) can be OCR'd with **PaddleOCR-VL**, either offline
     (`python -m src.ocr`) or inside the API if `FINSIGHT_ENABLE_API_OCR=true`.
 - **Hybrid retrieval.** Dense multilingual embeddings plus sparse **BM25**, fused with
