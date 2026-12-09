@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useOutletContext, useParams } from "react-router-dom";
 import { api, notifySessionsChanged } from "../api.js";
 import { useAuth } from "../auth.jsx";
 import ChatPanel from "../components/ChatPanel.jsx";
@@ -16,7 +16,7 @@ const readFlag = (key, fallback) => {
 const writeFlag = (key, on) => { try { localStorage.setItem(key, on ? "1" : "0"); } catch { /* storage unavailable */ } };
 // The docs panel is a column on wide screens and an overlay sheet on small ones:
 // only the column's open/closed choice is remembered, the sheet always starts closed.
-const isWide = () => window.matchMedia("(min-width: 1024px)").matches;
+const isWide = () => window.matchMedia("(min-width: 1280px)").matches; // laptops and up
 
 export default function SessionPage() {
   const { sessionId } = useParams();
@@ -25,6 +25,7 @@ export default function SessionPage() {
   const toast = useToast();
   const navigate = useNavigate();
   const location = useLocation();
+  const { openMenu } = useOutletContext() || {};
   const [session, setSession] = useState(null);
   const [documents, setDocuments] = useState([]);
   const [error, setError] = useState("");
@@ -101,8 +102,15 @@ export default function SessionPage() {
   return (
     <div className="flex h-full">
       <section className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-[60px] shrink-0 items-center justify-between gap-3 border-b border-line px-5 md:px-6">
-          <h1 className="truncate text-[15px] font-semibold text-ink">{session.name}</h1>
+        <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line pl-2 pr-3 sm:h-[60px] sm:gap-3 sm:px-5 lg:pl-6 lg:pr-6">
+          <div className="flex min-w-0 items-center gap-1">
+            {openMenu && (
+              <button type="button" onClick={openMenu} className="btn-icon shrink-0 lg:hidden" aria-label={tr("Mở menu", "Open menu")}>
+                <Icon name="menu" size={20} />
+              </button>
+            )}
+            <h1 className="truncate text-[15px] font-semibold text-ink">{session.name}</h1>
+          </div>
           <button
             type="button"
             onClick={() => toggleDocs()}
@@ -110,20 +118,20 @@ export default function SessionPage() {
             className={`btn h-9 shrink-0 rounded-xl border px-3 text-[13px] ${docsOpen ? "border-line bg-beige text-ink" : "border-line bg-white text-ink hover:border-line-strong"}`}
           >
             <Icon name="files" size={16} />
-            {tr("Tài liệu", "Documents")}
+            <span className="max-[359px]:sr-only">{tr("Tài liệu", "Documents")}</span>
             <span className="rounded-md bg-white/70 px-1.5 text-xs tabular-nums text-muted">{documents.length}</span>
           </button>
         </header>
 
         {isGuest && !guestNoteHidden && (
-          <div className="flex shrink-0 items-center justify-center gap-3 bg-honey-soft px-5 py-2 text-[13px] text-honey-ink animate-fade-in">
-            <span>{tr("Bạn đang dùng chế độ khách, lịch sử trò chuyện sẽ không được lưu.", "You're a guest: chat history won't be saved.")}</span>
-            <Link to="/login" state={{ mode: "signup" }} className="font-semibold underline underline-offset-2">{tr("Tạo tài khoản", "Create account")}</Link>
+          <div className="flex shrink-0 items-center justify-center gap-x-3 bg-honey-soft px-4 py-2 text-[13px] leading-snug text-honey-ink animate-fade-in sm:px-5">
+            <span className="min-w-0">{tr("Bạn đang dùng chế độ khách, lịch sử trò chuyện sẽ không được lưu.", "You're a guest: chat history won't be saved.")}</span>
+            <Link to="/login" state={{ mode: "signup" }} className="shrink-0 whitespace-nowrap font-semibold underline underline-offset-2">{tr("Tạo tài khoản", "Create account")}</Link>
             <button
               type="button"
               onClick={() => { setGuestNoteHidden(true); writeFlag(GUEST_NOTE_KEY, true); }}
               aria-label={tr("Ẩn thông báo", "Dismiss")}
-              className="grid h-6 w-6 place-items-center rounded-lg hover:bg-white/60"
+              className="grid h-7 w-7 shrink-0 place-items-center rounded-lg hover:bg-white/60"
             >
               <Icon name="close" size={13} />
             </button>
@@ -151,15 +159,15 @@ export default function SessionPage() {
 
       {/* documents: a column on wide screens, a sheet from the right on small ones */}
       <div
-        className={`fixed inset-0 z-30 bg-ink/15 transition-opacity duration-300 lg:hidden ${docsOpen ? "opacity-100" : "pointer-events-none opacity-0"}`}
+        className={`fixed inset-0 z-30 bg-ink/15 transition-opacity duration-300 xl:hidden ${docsOpen ? "opacity-100" : "pointer-events-none opacity-0"}`}
         onClick={() => toggleDocs(false)}
         aria-hidden="true"
       />
       <aside
         aria-label={tr("Tài liệu", "Documents")}
-        className={`fixed inset-y-0 right-0 z-40 w-[min(92vw,340px)] border-l border-line bg-white transition-[transform,visibility] duration-300 ease-soft
-          lg:static lg:z-auto lg:w-[340px] lg:transition-none
-          ${docsOpen ? "visible translate-x-0 shadow-lift lg:shadow-none" : "invisible translate-x-full lg:hidden"}`}
+        className={`fixed inset-y-0 right-0 z-40 w-[min(92vw,360px)] border-l border-line bg-white transition-[transform,visibility] duration-300 ease-soft
+          xl:static xl:z-auto xl:w-[300px] xl:transition-none 2xl:w-[340px] min-[1920px]:w-[392px]
+          ${docsOpen ? "visible translate-x-0 shadow-lift xl:shadow-none" : "invisible translate-x-full xl:hidden"}`}
       >
         <DocumentPanel
           sessionId={sessionId}

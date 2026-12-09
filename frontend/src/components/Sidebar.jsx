@@ -58,19 +58,19 @@ export default function Sidebar({ open, onClose }) {
     <>
       {/* phone: dim the page behind the drawer */}
       <div
-        className={`fixed inset-0 z-40 bg-ink/20 backdrop-blur-[1px] transition-opacity duration-300 md:hidden ${open ? "opacity-100" : "pointer-events-none opacity-0"}`}
+        className={`fixed inset-0 z-40 bg-ink/20 backdrop-blur-[1px] transition-opacity duration-300 lg:hidden ${open ? "opacity-100" : "pointer-events-none opacity-0"}`}
         onClick={onClose}
         aria-hidden="true"
       />
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-[272px] flex-col gap-5 border-r border-line bg-sand px-3.5 py-4
-          transition-[transform,visibility] duration-300 ease-soft md:visible md:static md:z-auto md:w-[264px] md:translate-x-0 md:shadow-none
+        className={`fixed inset-y-0 left-0 z-50 flex w-[272px] flex-col gap-5 border-r border-line bg-sand px-3.5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]
+          transition-[transform,visibility] duration-300 ease-soft lg:visible lg:static lg:z-auto lg:w-[248px] lg:translate-x-0 lg:shadow-none 2xl:w-[272px] min-[1920px]:w-[296px]
           ${open ? "visible translate-x-0 shadow-lift" : "invisible -translate-x-full"}`}
         aria-label={tr("Điều hướng", "Navigation")}
       >
         <div className="flex items-center justify-between px-1.5">
           <Link to="/" className="rounded-xl"><Logo size={26} withName /></Link>
-          <button type="button" onClick={onClose} className="btn-icon md:hidden" aria-label={tr("Đóng menu", "Close menu")}>
+          <button type="button" onClick={onClose} className="btn-icon lg:hidden" aria-label={tr("Đóng menu", "Close menu")}>
             <Icon name="close" size={18} />
           </button>
         </div>
@@ -109,7 +109,7 @@ export default function Sidebar({ open, onClose }) {
                   type="button"
                   onClick={() => remove(s)}
                   aria-label={tr(`Xoá phiên ${s.name}`, `Delete session ${s.name}`)}
-                  className="btn-icon absolute right-1 top-1/2 h-8 w-8 -translate-y-1/2 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 max-md:opacity-100"
+                  className="btn-icon absolute right-1 top-1/2 h-8 w-8 -translate-y-1/2 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
                 >
                   <Icon name="trash" size={15} />
                 </button>
@@ -126,7 +126,7 @@ export default function Sidebar({ open, onClose }) {
             <div className="truncate text-[13px] font-medium text-ink">{person.name}</div>
             {isMember
               ? <div className="truncate text-xs text-muted">{person.sub}</div>
-              : <Link to="/login" className="text-xs font-medium text-sage underline-offset-2 hover:underline">{tr("Đăng nhập để lưu lịch sử", "Sign in to keep history")}</Link>}
+              : <Link to="/login" className="block truncate text-xs font-medium text-sage underline-offset-2 hover:underline">{tr("Đăng nhập để lưu", "Sign in to save")}</Link>}
           </div>
           <NavLink
             to="/settings"

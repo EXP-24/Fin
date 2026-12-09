@@ -25,7 +25,7 @@
   }
 
   .field {
-    @apply w-full h-11 rounded-xl border border-line bg-white px-3.5 text-[15px] text-ink
+    @apply w-full h-11 rounded-xl border border-line bg-white px-3.5 text-base md:text-[15px] text-ink
            placeholder:text-muted/70 transition-[border-color,box-shadow] duration-200 ease-soft
            hover:border-line-strong focus:outline-none focus:border-sage-ring focus:shadow-[0_0_0_4px_rgba(185,201,190,0.35)];
   }
@@ -42,6 +42,8 @@
 
 /* Markdown answers and source snippets. */
 .md { @apply text-[15px] leading-[1.7] text-ink; overflow-wrap: anywhere; }
+/* large desktop monitors (27"): a touch more reading size */
+@media (min-width: 1920px) { .md { font-size: 16px; } .md table { font-size: 14px; } }
 .md > * + * { margin-top: 0.75em; }
 .md strong { @apply font-semibold; }
 .md ul { @apply list-disc pl-5 space-y-1; }

@@ -126,7 +126,7 @@ function DocumentCard({ sessionId, doc, open, onToggle, onRemove }) {
           type="button"
           onClick={onRemove}
           aria-label={tr(`Xoá ${doc.filename}`, `Remove ${doc.filename}`)}
-          className="btn-icon -mr-1 -mt-1 h-8 w-8 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 max-md:opacity-100"
+          className="btn-icon -mr-1 -mt-1 h-8 w-8 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
         >
           <Icon name="trash" size={15} />
         </button>
