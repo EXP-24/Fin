@@ -101,12 +101,14 @@ def ask(
         logger.info("Answered %r with the calculator (%s)", payload.question[:80], calc.kind)
         answer = format_calculation(calc)
         citations = [Citation(**c) for c in calc.citations()]
+        mode = "calculator"
     else:
         try:
             result = pipeline.answer(sid, payload.question, history=history)
         except LLMError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         answer = result.answer
+        mode = result.mode
         # FIN_CHUNK_CITATIONS_V1: only show sources whose [rank] is actually cited.
         # When the LLM forgets citation markers, show up to 3 retrieved chunks as
         # supporting material (without inventing a reference in the answer).
@@ -131,9 +133,9 @@ def ask(
     if member:
         db.append_message(sid, "user", payload.question)
         db.append_message(
-            sid, "assistant", answer, [c.model_dump() for c in citations]
+            sid, "assistant", answer, [c.model_dump() for c in citations], mode=mode
         )
     memory.add_turn(sid, "user", payload.question)
     memory.add_turn(sid, "assistant", answer)
 
-    return ChatResponse(answer=answer, citations=citations)
+    return ChatResponse(answer=answer, citations=citations, mode=mode)

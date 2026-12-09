@@ -1,319 +1,389 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../api.js";
-import { Link } from "react-router-dom";
 import { useLanguage } from "../i18n.jsx";
-import { useAuth } from "../auth.jsx";
-import Logo from "./Logo.jsx";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import Icon from "./Icon.jsx";
+import Markdown from "./Markdown.jsx";
 
-/** FinSight AI avatar: the project logo (it carries its own planet shape, so no background). */
-function AiAvatar({ className = "" }) {
-  return <Logo size={36} className={`shrink-0 drop-shadow-[0_0_10px_rgba(120,100,255,0.45)] ${className}`} />;
+// Provenance label per answer branch (ChatResponse.mode).
+const MODES = {
+  calculator: {
+    icon: "calc", tone: "bg-sage-soft text-sage-dark",
+    label: ["Tính toán chính xác", "Exact calculation"],
+    hint: ["Số được tính bằng công thức từ bảng báo cáo, không do AI ước đoán.", "Computed by formula from the statement tables, not estimated by the AI."],
+  },
+  rag: {
+    icon: "book", tone: "bg-beige text-ink-soft",
+    label: ["Từ tài liệu của bạn", "From your documents"],
+    hint: ["Trả lời dựa trên các đoạn trích dẫn bên dưới.", "Based on the cited passages below."],
+  },
+  chat: {
+    icon: "bulb", tone: "bg-mist-soft text-mist-ink",
+    label: ["Kiến thức chung", "General knowledge"],
+    hint: ["Không dựa trên tài liệu đã tải lên.", "Not based on your uploaded documents."],
+  },
+  out_of_scope: {
+    icon: "ban", tone: "bg-beige text-muted",
+    label: ["Ngoài phạm vi", "Out of scope"],
+    hint: ["Finsight chỉ hỗ trợ câu hỏi về tài chính.", "Finsight only answers finance questions."],
+  },
+  not_found: {
+    icon: "search", tone: "bg-honey-soft text-honey-ink",
+    label: ["Không tìm thấy trong tài liệu", "Not found in your documents"],
+    hint: ["Thử hỏi cụ thể hơn, hoặc tải thêm tài liệu.", "Try a more specific question, or upload more documents."],
+  },
+};
+
+function modeOf(message) {
+  if (message.mode && MODES[message.mode]) return message.mode;
+  return message.citations?.length ? "rag" : null; // history saved before modes existed
 }
 
-export default function ChatPanel({ sessionId, ready, initialPrompt, draftPrompt = "", onUploadClick, documentCount = 0, hasPendingDocuments = false }) {
-  const { t, lang, tr } = useLanguage();
-  const { user } = useAuth();
-  const isGuest = user?.status !== "member";
-  const [guestNoticeHidden, setGuestNoticeHidden] = useState(() => {
-    try { return localStorage.getItem("guestNoticeDismissed") === "1"; } catch { return false; }
-  });
-  function dismissGuestNotice() {
-    setGuestNoticeHidden(true);
-    try { localStorage.setItem("guestNoticeDismissed", "1"); } catch { /* storage unavailable */ }
-  }
+function suggestionsFor(docCount, tr) {
+  const base = [
+    tr("Tóm tắt kết quả kinh doanh năm gần nhất", "Summarise the latest year's results"),
+    tr("Doanh thu tăng bao nhiêu so với năm trước?", "How much did revenue grow year on year?"),
+    tr("ROE và ROA là bao nhiêu?", "What are ROE and ROA?"),
+    tr("Khả năng thanh toán hiện hành?", "What is the current ratio?"),
+  ];
+  if (docCount >= 2) base.splice(1, 0, tr("So sánh lợi nhuận sau thuế giữa các công ty", "Compare net profit across the companies"));
+  return base.slice(0, 4);
+}
+
+export default function ChatPanel({ sessionId, documents, initialPrompt, onInitialPromptUsed, onUploadClick }) {
+  const { tr } = useLanguage();
   const [messages, setMessages] = useState([]);
-  const [question, setQuestion] = useState(() => draftPrompt);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
+  const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState("");
-  const [failedQuestion, setFailedQuestion] = useState("");
-  const processing = hasPendingDocuments;
-  const canAsk = ready && !processing;
-  const statusText = processing
-    ? (tr("Đang xử lý tài liệu. Bạn có thể soạn câu hỏi và gửi khi hoàn tất.", "Processing documents. Draft your question while you wait."))
-    : ready
-      ? (tr("Tài liệu đã sẵn sàng để hỏi đáp.", "Documents are ready for questions."))
-      : (tr("Tải báo cáo lên để bắt đầu hỏi đáp.", "Upload a report to start asking questions."));
+  const [failure, setFailure] = useState(null); // {question, message}
+  const scrollRef = useRef(null);
+  const busyRef = useRef(false);
+  const autoSentRef = useRef(false);
 
-  // Initialize with initialPrompt if provided
-  
-  const submittingRef = useRef(false);
+  const readyDocs = documents.filter((d) => d.status === "ready").length;
+  const processing = documents.some((d) => d.status === "processing");
+  const canSend = !sending && !processing;
 
   useEffect(() => {
-    let active = true;
-    let timerId;
-
+    let alive = true;
+    setMessages([]);
+    setHistoryLoaded(false);
     api.getHistory(sessionId)
-      .then((history) => {
-        if (!active) return;
+      .then((history) => alive && setMessages(history))
+      .catch(() => { /* guests have no stored history; the session still works */ })
+      .finally(() => alive && setHistoryLoaded(true));
+    return () => { alive = false; };
+  }, [sessionId]);
 
-        setMessages(history);
-
-        const prompt = initialPrompt?.trim();
-        if (!prompt) return;
-        setQuestion(prompt);
-        if (!canAsk) return;
-
-        // Không gửi lại câu hỏi đã có trong lịch sử
-        const exists = history.some(
-          (m) =>
-            m.role === "user" &&
-            m.content?.trim() === prompt
-        );
-
-        if (exists) return;
-
-        timerId = setTimeout(() => {
-          if (active) handleSendPrompt(prompt);
-        }, 500);
-      })
-      .catch((err) => {
-        if (active) setError(err.message);
-      });
-
-    return () => {
-      active = false;
-      clearTimeout(timerId);
-    };
-  }, [sessionId, initialPrompt, canAsk]);
-
+  // A question typed on the home page is sent once its documents are indexed.
+  useEffect(() => {
+    const prompt = initialPrompt?.trim();
+    if (!prompt || autoSentRef.current || !historyLoaded) return;
+    if (processing) { setDraft(prompt); return; }
+    autoSentRef.current = true;
+    onInitialPromptUsed?.();
+    ask(prompt);
+  }, [initialPrompt, historyLoaded, processing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
-  }, [messages, sending]);
+    const el = scrollRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }, [messages.length, sending, failure]);
 
-  async function handleSendPrompt(q) {
-    if (!q || submittingRef.current || !canAsk) return;
-    submittingRef.current = true;
-    setError("");
-    setFailedQuestion("");
-    setQuestion("");
-    setMessages((prev) => [...prev, { role: "user", content: q, citations: [] }]);
+  async function ask(question) {
+    const q = question.trim();
+    if (!q || busyRef.current) return;
+    busyRef.current = true;
+    setFailure(null);
+    setDraft("");
+    setMessages((prev) => [...prev, { role: "user", content: q }]);
     setSending(true);
     try {
       const res = await api.ask(sessionId, q);
-      setMessages((prev) => [
-        ...prev,
-        { role: "assistant", content: res.answer, citations: res.citations },
-      ]);
+      setMessages((prev) => [...prev, { role: "assistant", content: res.answer, citations: res.citations, mode: res.mode }]);
     } catch (err) {
-      setError(err.message);
-      setFailedQuestion(q);
-      setQuestion(q);
       setMessages((prev) => prev.slice(0, -1));
+      setDraft(q);
+      const message = err.status === 502
+        ? tr("AI đang tạm bận hoặc gặp sự cố. Vui lòng thử lại sau ít phút.", "The AI is busy or unavailable. Please try again in a moment.")
+        : err.message;
+      setFailure({ question: q, message, detail: err.status === 502 ? err.message : "" });
     } finally {
-      submittingRef.current = false;
+      busyRef.current = false;
       setSending(false);
     }
   }
 
-  function send(e) {
-    e.preventDefault();
-    handleSendPrompt(question.trim());
-  }
+  const empty = historyLoaded && messages.length === 0 && !sending;
 
   return (
-    <div className="flex flex-col space-y-8 w-full relative">
-      {messages.length === 0 && !sending && !initialPrompt && (
-        <div className="flex items-start gap-4">
-          <AiAvatar />
-          <div className="bg-surface-container-high p-5 rounded-2xl rounded-tl-none max-w-[85%] shadow-sm">
-            <p className="font-body-lg text-body-lg text-on-surface">{t("I've initialized this session. Please upload your documents or type a query to begin.")}</p>
-            <div className="mt-4 flex gap-2">
-              <span className="text-xs text-on-surface-variant">{tr("Câu trả lời kèm nguồn từ tài liệu của bạn", "Answers grounded in your documents")}</span>
-            </div>
-          </div>
-        </div>
-      )}
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto scroll-soft">
+        <div className="mx-auto flex max-w-[760px] flex-col gap-7 px-5 py-8 md:px-8">
+          {empty && (
+            <EmptyState
+              hasDocs={documents.length > 0}
+              processing={processing}
+              suggestions={suggestionsFor(readyDocs, tr)}
+              onPick={setDraft}
+              onUploadClick={onUploadClick}
+            />
+          )}
 
-      {isGuest && !guestNoticeHidden && (
-        <div role="note" className="flex items-start gap-3 rounded-xl border border-primary/30 bg-primary/10 px-4 py-3 text-sm text-on-surface">
-          <span className="material-symbols-outlined text-[20px] text-primary mt-px">info</span>
-          <p className="leading-relaxed">
-            {tr("Bạn đang ở chế độ khách: lịch sử trò chuyện không được lưu và sẽ mất khi tải lại trang. ", "You're in guest mode: chat history isn't saved and is lost when you reload. ")}
-            <Link to="/login" className="font-semibold text-primary underline">{tr("Đăng nhập hoặc đăng ký", "Sign in or register")}</Link>
-            {tr(" để lưu các cuộc trò chuyện từ lúc đó.", " to keep conversations from then on.")}
-          </p>
-          <button
-            type="button"
-            onClick={dismissGuestNotice}
-            title={tr("Đóng và không hiện lại", "Dismiss and don't show again")}
-            aria-label={tr("Đóng thông báo chế độ khách và không hiện lại", "Dismiss the guest-mode notice and don't show it again")}
-            className="shrink-0 -mr-1 -mt-0.5 w-8 h-8 grid place-items-center rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-primary/15"
-          >
-            <span className="material-symbols-outlined text-[18px]">close</span>
-          </button>
-        </div>
-      )}
+          {messages.map((m, i) =>
+            m.role === "user"
+              ? <UserMessage key={i} text={m.content} />
+              : <AssistantMessage key={i} message={m} />,
+          )}
 
-      {messages.map((m, i) => (
-        <Message key={i} message={m} />
-      ))}
+          {sending && <Thinking hasDocs={readyDocs > 0} />}
 
-      {sending && (
-        <div className="flex items-start gap-4 animate-pulse">
-          <AiAvatar />
-          <div className="bg-surface-container-high p-5 rounded-2xl rounded-tl-none max-w-[85%] shadow-sm">
-            <div className="flex flex-col gap-2">
-              <div className="h-2 w-24 bg-outline-variant/30 rounded"></div>
-              <div className="h-2 w-48 bg-outline-variant/30 rounded"></div>
-              <div className="h-2 w-32 bg-outline-variant/30 rounded"></div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {error && <div role="alert" className="rounded-xl bg-error-container p-4 text-sm text-on-error-container">
-        <p className="font-semibold">{tr("Chưa gửi được câu hỏi", "Couldn't send your question")}</p>
-        <p className="mt-1 break-words">{error}</p>
-        <button type="button" disabled={!canAsk || sending} onClick={() => handleSendPrompt(failedQuestion)} className="mt-3 underline disabled:opacity-50">{tr("Thử lại", "Try again")}</button>
-      </div>}
-
-      {/* Input Area: Fixed to Bottom */}
-      <div className="fixed bottom-0 right-0 left-sidebar-width z-30 pointer-events-none">
-        <div className="max-w-chat-max-width mx-auto px-margin-mobile md:px-0 pb-8 pointer-events-auto">
-          <p role="status" className="mb-2 text-xs text-on-surface-variant">{statusText}</p>
-          <div className="relative group">
-            <div className="absolute -inset-1 bg-gradient-to-r from-secondary-container/20 to-primary-container/10 blur-xl opacity-0 group-focus-within:opacity-100 transition-opacity duration-500"></div>
-            <form onSubmit={send} className="relative flex flex-col bg-surface-container-lowest border border-outline-variant rounded-full p-2 pr-3 shadow-xl transition-all duration-300 focus-within:shadow-2xl">
-              <div className="flex items-center gap-2">
-                <button 
-                  type="button"
-                  className="flex items-center justify-center w-10 h-10 rounded-full hover:bg-surface-container-high transition-colors text-on-surface-variant" 
-                  title={t("Upload Report")}
-                  aria-label={tr("Tải tài liệu lên", "Upload documents")}
-                  onClick={onUploadClick}
-                >
-                  <span className="material-symbols-outlined">attach_file</span>
-                </button>
-                <button
-                  type="button"
-                  title="Xem các tài liệu đã tải lên"
-                  aria-label={`Xem ${documentCount} tài liệu trong hội thoại`}
-                  onClick={() => document.getElementById("finsight-document-manager")?.scrollIntoView({ behavior: "smooth", block: "start" })}
-                  className="flex shrink-0 items-center gap-1 rounded-lg px-2 py-2 text-xs text-on-surface-variant hover:bg-surface-container-high transition-colors"
-                >
-                  <span className="material-symbols-outlined text-[18px]">folder_open</span>
-                  <span>{documentCount}</span>
-                </button>
-                <input 
-                  className="min-w-0 flex-1 bg-transparent border-none outline-none px-2 font-body-lg text-body-lg text-on-surface placeholder:text-outline"
-                  aria-label={tr("Câu hỏi về tài liệu", "Question about your documents")}
-                  placeholder={processing ? (tr("Soạn câu hỏi trong lúc chờ...", "Draft a question...")) : ready ? t("Ask about your documents...") : t("Upload a document to begin...")}
-                  type="text"
-                  value={question}
-                  onChange={(e) => setQuestion(e.target.value)}
-                  disabled={sending}
-                />
-                <button 
-                  className={`flex items-center justify-center w-10 h-10 rounded-full bg-primary text-on-primary hover:bg-on-background transition-transform active:scale-95 ${sending || !question.trim() ? 'opacity-50' : ''}`}
-                  type="submit"
-                  disabled={sending || !question.trim() || !canAsk}
-                  title={canAsk ? (tr("Gửi câu hỏi", "Send question")) : statusText}
-                  aria-label={tr("Gửi câu hỏi", "Send question")}
-                >
-                  {sending ? (
-                    <span className="material-symbols-outlined animate-spin">refresh</span>
-                  ) : (
-                    <span className="material-symbols-outlined">arrow_upward</span>
-                  )}
-                </button>
+          {failure && (
+            <div role="alert" className="flex items-start gap-3 rounded-2xl bg-clay-soft px-4 py-3.5 animate-fade-up">
+              <Icon name="alert" size={18} className="mt-0.5 text-clay-ink" />
+              <div className="min-w-0 flex-1 text-sm">
+                <p className="font-medium text-clay-ink">{tr("Chưa gửi được câu hỏi", "Couldn't send your question")}</p>
+                <p className="mt-0.5 text-ink-soft">{failure.message}</p>
+                {failure.detail && <p className="mt-1 break-words text-xs text-muted">{failure.detail}</p>}
               </div>
-            </form>
-          </div>
-          <p className="text-center mt-3 font-body-sm text-body-sm text-outline opacity-70">
-            {t("FinSight can make mistakes. Check important financial info.")}
-          </p>
+              <button type="button" onClick={() => ask(failure.question)} disabled={!canSend} className="btn h-8 shrink-0 rounded-lg bg-white px-3 text-clay-ink shadow-inset hover:bg-canvas">
+                {tr("Thử lại", "Retry")}
+              </button>
+            </div>
+          )}
         </div>
+      </div>
+
+      <Composer
+        value={draft}
+        onChange={setDraft}
+        onSubmit={() => canSend && ask(draft)}
+        disabled={!canSend}
+        sending={sending}
+        hint={processing
+          ? tr("Tài liệu đang được xử lý. Bạn có thể soạn trước câu hỏi.", "Documents are processing. You can draft your question meanwhile.")
+          : readyDocs >= 2
+            ? tr("Phiên có nhiều tài liệu: hãy nêu rõ tên công ty hoặc năm trong câu hỏi.", "Several documents here: name the company or year in your question.")
+            : tr("Câu trả lời do AI tạo dựa trên tài liệu của bạn, không phải tư vấn đầu tư.", "Answers are AI-generated from your documents, not investment advice.")}
+      />
+    </div>
+  );
+}
+
+function EmptyState({ hasDocs, processing, suggestions, onPick, onUploadClick }) {
+  const { tr } = useLanguage();
+  return (
+    <div className="flex flex-col items-center gap-3 pt-10 text-center animate-fade-up md:pt-20">
+      <div className="grid h-12 w-12 place-items-center rounded-2xl bg-beige text-sage">
+        <Icon name={hasDocs ? "book" : "upload"} size={22} />
+      </div>
+      <h2 className="mt-2 text-[22px] font-semibold tracking-[-0.01em] text-ink">
+        {!hasDocs
+          ? tr("Bắt đầu với một báo cáo tài chính", "Start with a financial report")
+          : processing
+            ? tr("Đang đọc tài liệu của bạn…", "Reading your documents…")
+            : tr("Tài liệu đã sẵn sàng", "Your documents are ready")}
+      </h2>
+      <p className="max-w-md text-[15px] text-muted">
+        {!hasDocs
+          ? tr("Tải lên PDF có lớp chữ, Markdown hoặc JSON. Bạn cũng có thể hỏi kiến thức tài chính chung.", "Upload a text-based PDF, Markdown or JSON. You can also ask general finance questions.")
+          : tr("Hỏi về số liệu, chỉ số hay so sánh giữa các năm. Mỗi câu trả lời đều kèm nguồn.", "Ask about figures, ratios or year-on-year changes. Every answer cites its source.")}
+      </p>
+      {!hasDocs && (
+        <button type="button" onClick={onUploadClick} className="btn-primary mt-3">
+          <Icon name="upload" size={17} />
+          {tr("Tải tài liệu lên", "Upload documents")}
+        </button>
+      )}
+      <div className="mt-5 flex max-w-xl flex-wrap justify-center gap-2">
+        {suggestions.map((s) => (
+          <button
+            key={s}
+            type="button"
+            onClick={() => onPick(s)}
+            className="rounded-full border border-line bg-white px-3.5 py-2 text-[13px] text-ink-soft transition-colors duration-200 ease-soft hover:border-line-strong hover:bg-canvas"
+          >
+            {s}
+          </button>
+        ))}
       </div>
     </div>
   );
 }
 
-function Message({ message }) {
-  // FIN_CHUNK_CITATIONS_V1: stable per-message source targets.
-  const citationPrefix = useId().replace(/:/g, "");
-  const sourceDetailsRef = useRef(null);
-  const citationRanks = new Set((message.citations || []).map((c) => Number(c.rank)));
-  const answerWithLinks = (message.content || "").replace(/\[(\d+)\]/g, (full, n) =>
-    citationRanks.has(Number(n)) ? `[[${n}]](#${citationPrefix}-source-${n})` : full
-  );
-  function openSource(id) {
-    if (sourceDetailsRef.current) sourceDetailsRef.current.open = true;
-    requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "center" }));
-  }
-  const { t, lang } = useLanguage();
-  const [copyStatus, setCopyStatus] = useState("");
-  async function copyAnswer() {
-    try {
-      await navigator.clipboard.writeText(message.content);
-      setCopyStatus(lang === "VN" ? "Đã sao chép" : "Copied");
-      setTimeout(() => setCopyStatus(""), 2500);
-    } catch {
-      setCopyStatus(lang === "VN" ? "Không thể sao chép. Hãy chọn văn bản để sao chép." : "Couldn't copy. Select the text to copy it.");
-    }
-  }
-  const isUser = message.role === "user";
-  
-  if (isUser) {
-    return (
-      <div className="flex items-start justify-end gap-4 animate-in fade-in slide-in-from-bottom-4 duration-500">
-        <div className="bg-primary text-on-primary p-5 rounded-2xl rounded-tr-none max-w-[85%] shadow-md">
-          <p className="font-body-lg text-body-lg whitespace-pre-wrap">{message.content}</p>
-        </div>
+function UserMessage({ text }) {
+  return (
+    <div className="flex justify-end animate-fade-up">
+      <div className="max-w-[85%] whitespace-pre-wrap rounded-[20px] rounded-br-md bg-beige px-4 py-2.5 text-[15px] leading-relaxed text-ink">
+        {text}
       </div>
+    </div>
+  );
+}
+
+function Thinking({ hasDocs }) {
+  const { tr } = useLanguage();
+  return (
+    <div role="status" className="flex items-center gap-3 text-sm text-muted animate-fade-in">
+      <span className="flex gap-1" aria-hidden="true">
+        {[0, 1, 2].map((i) => (
+          <span key={i} className="h-1.5 w-1.5 rounded-full bg-sage animate-breathe" style={{ animationDelay: `${i * 160}ms` }} />
+        ))}
+      </span>
+      {hasDocs ? tr("Đang đọc tài liệu…", "Reading your documents…") : tr("Đang suy nghĩ…", "Thinking…")}
+    </div>
+  );
+}
+
+function AssistantMessage({ message }) {
+  const { tr } = useLanguage();
+  const prefix = useId().replace(/:/g, "");
+  const [openRank, setOpenRank] = useState(null);
+  const [copied, setCopied] = useState(false);
+  const mode = modeOf(message);
+  const meta = mode ? MODES[mode] : null;
+  const citations = message.citations || [];
+  const ranks = new Set(citations.map((c) => Number(c.rank)));
+  const open = citations.find((c) => Number(c.rank) === openRank);
+
+  // "[2]" in the answer becomes a link we intercept and render as a small citation pill.
+  const content = (message.content || "").replace(/\[(\d{1,3})\]/g, (full, n) =>
+    ranks.has(Number(n)) ? `[${n}](#${prefix}-${n})` : full,
+  );
+  const renderLink = (href, label) => {
+    if (!href?.startsWith(`#${prefix}-`)) return null;
+    const rank = Number(href.slice(prefix.length + 2));
+    return (
+      <button
+        type="button"
+        onClick={() => setOpenRank(openRank === rank ? null : rank)}
+        aria-label={tr(`Xem nguồn ${rank}`, `Show source ${rank}`)}
+        className={`mx-0.5 inline-flex h-5 min-w-[20px] items-center justify-center rounded-md px-1 align-[1px] text-[11px] font-semibold transition-colors duration-200
+          ${openRank === rank ? "bg-sage text-white" : "bg-sage-soft text-sage-dark hover:bg-sage-ring/60"}`}
+      >
+        {label}
+      </button>
     );
+  };
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(message.content || "");
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch { /* clipboard unavailable */ }
   }
 
-  // Assistant message
   return (
-    <div className="flex items-start gap-4 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <AiAvatar className="mt-1" />
-      <div className="min-w-0 bg-surface-container-lowest border border-outline-variant/40 p-4 md:p-6 rounded-2xl rounded-tl-none shadow-sm w-full">
-        <div className="answer-markdown text-on-surface">
-          <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
-            table: ({ node, ...props }) => <div className="answer-table" tabIndex={0} role="region" aria-label={lang === "VN" ? "Bảng số liệu, cuộn ngang để xem" : "Data table, scroll horizontally"}><table {...props} /></div>,
-            a: ({ node, href, children, ...props }) => (
-              href?.startsWith(`#${citationPrefix}-source-`)
-                ? <button type="button" className="inline rounded px-1 text-primary font-semibold underline decoration-dotted hover:bg-primary/10" onClick={() => openSource(href.slice(1))}>{children}</button>
-                : <a {...props} href={href} target="_blank" rel="noopener noreferrer">{children}</a>
-            ),
-          }}>{answerWithLinks}</ReactMarkdown>
+    <div className="group flex flex-col gap-3 animate-fade-up">
+      {meta && (
+        <div>
+          <span className={`pill ${meta.tone}`} title={tr(...meta.hint)}>
+            <Icon name={meta.icon} size={13} strokeWidth={2} />
+            {tr(...meta.label)}
+          </span>
         </div>
-        <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-outline-variant/30 pt-3">
-          <button type="button" onClick={copyAnswer} className="inline-flex items-center gap-1 text-xs text-on-surface-variant hover:text-on-surface"><span className="material-symbols-outlined text-[16px]">content_copy</span>{lang === "VN" ? "Sao chép" : "Copy"}</button>
-          <span role="status" className="text-xs text-on-surface-variant">{copyStatus}</span>
+      )}
+
+      <Markdown renderLink={renderLink}>{content}</Markdown>
+
+      {citations.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {citations.map((c) => {
+            const active = openRank === Number(c.rank);
+            return (
+              <button
+                key={c.rank}
+                type="button"
+                aria-expanded={active}
+                onClick={() => setOpenRank(active ? null : Number(c.rank))}
+                className={`inline-flex max-w-full items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs transition-colors duration-200 ease-soft
+                  ${active ? "border-sage-ring bg-sage-soft text-ink" : "border-line bg-white text-ink-soft hover:border-line-strong"}`}
+              >
+                <span className="font-semibold text-sage">{c.rank}</span>
+                <span className="truncate">{c.doc_name}</span>
+                {c.page != null && <span className="shrink-0 text-muted">· {tr("tr.", "p.")} {c.page}</span>}
+              </button>
+            );
+          })}
         </div>
-        
-        {message.citations?.length > 0 && (
-          <details ref={sourceDetailsRef} className="mt-4 border-t border-outline-variant/30 pt-4 group">
-            <summary className="cursor-pointer font-label-mono text-label-mono text-on-surface-variant hover:text-on-surface flex items-center gap-1 uppercase">
-              <span className="material-symbols-outlined text-[14px] transition-transform group-open:rotate-90">chevron_right</span>
-              {message.citations.length} {t(message.citations.length === 1 ? "source" : "sources")}
-            </summary>
-            <div className="mt-4 flex flex-col gap-3">
-              {message.citations.map((c) => (
-                <div key={c.rank} id={`${citationPrefix}-source-${c.rank}`} className="bg-surface-container-lowest p-3 rounded-lg border border-outline-variant/30 scroll-mt-24">
-                  <div className="flex items-center gap-2 mb-2 font-label-mono text-[11px] text-on-surface-variant">
-                    <span className="bg-secondary/10 text-secondary px-1.5 py-0.5 rounded">[{c.rank}]</span>
-                    <span className="truncate max-w-[200px] text-on-surface">{c.doc_name}</span>
-                    {c.page != null && <span>· p.{c.page}</span>}
-                  </div>
-                  <div className="mt-2 max-h-80 overflow-auto rounded-md bg-surface-container-high p-3 text-sm text-on-surface" role="region" aria-label={`Nội dung nguồn ${c.rank}`}>
-                     <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
-                       table: ({ node, ...props }) => <div className="overflow-x-auto my-2"><table className="min-w-max border-collapse text-xs" {...props} /></div>,
-                       th: ({ node, ...props }) => <th className="border border-outline-variant/50 px-2 py-1.5 text-left font-semibold" {...props} />,
-                       td: ({ node, ...props }) => <td className="border border-outline-variant/50 px-2 py-1.5" {...props} />,
-                       a: ({ node, href, ...props }) => <a {...props} href={href} target="_blank" rel="noopener noreferrer" />,
-                     }}>{c.snippet}</ReactMarkdown>
-                   </div>
-                </div>
-              ))}
-            </div>
-          </details>
-        )}
+      )}
+
+      {open && (
+        <div key={open.rank} className="rounded-2xl bg-[#F7F3EC] p-4 animate-fade-up">
+          <div className="mb-2 flex items-center gap-2 text-xs text-muted">
+            <Icon name="file" size={14} />
+            <span className="truncate font-medium text-ink-soft">{open.doc_name}</span>
+            {open.page != null && <span>· {tr("trang", "page")} {open.page}</span>}
+            <button type="button" onClick={() => setOpenRank(null)} className="btn-icon ml-auto -my-1 h-7 w-7" aria-label={tr("Đóng nguồn", "Close source")}>
+              <Icon name="close" size={14} />
+            </button>
+          </div>
+          <div className="max-h-72 overflow-y-auto pr-1 scroll-soft">
+            <Markdown small>{open.snippet}</Markdown>
+          </div>
+        </div>
+      )}
+
+      <div className="flex h-7 items-center gap-1 opacity-0 transition-opacity duration-200 group-hover:opacity-100 focus-within:opacity-100 max-md:opacity-100">
+        <button type="button" onClick={copy} className="btn-icon h-7 w-auto gap-1.5 px-2 text-xs">
+          <Icon name={copied ? "check" : "copy"} size={14} />
+          {copied ? tr("Đã sao chép", "Copied") : tr("Sao chép", "Copy")}
+        </button>
       </div>
+    </div>
+  );
+}
+
+function Composer({ value, onChange, onSubmit, disabled, sending, hint }) {
+  const { tr } = useLanguage();
+  const ref = useRef(null);
+
+  // grow with the text, up to ~6 lines
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
+  }, [value]);
+
+  function onKeyDown(e) {
+    // Enter sends, Shift+Enter breaks the line; never while an IME (Vietnamese Telex) is composing.
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      if (value.trim()) onSubmit();
+    }
+  }
+
+  return (
+    <div className="shrink-0 px-4 pb-4 pt-2 md:px-8 md:pb-6">
+      <form
+        onSubmit={(e) => { e.preventDefault(); if (value.trim()) onSubmit(); }}
+        className="mx-auto flex max-w-[760px] items-end gap-2 rounded-[22px] border border-line bg-white p-2 pl-4 shadow-soft transition-[border-color,box-shadow] duration-200 ease-soft focus-within:border-sage-ring focus-within:shadow-[0_0_0_4px_rgba(185,201,190,0.28)]"
+      >
+        <label htmlFor="ask" className="sr-only">{tr("Câu hỏi", "Question")}</label>
+        <textarea
+          id="ask"
+          ref={ref}
+          rows={1}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onKeyDown={onKeyDown}
+          placeholder={tr("Hỏi về số liệu, chỉ số hoặc so sánh giữa các năm…", "Ask about figures, ratios or year-on-year changes…")}
+          className="max-h-[168px] min-h-[24px] flex-1 resize-none bg-transparent py-2 text-[15px] leading-6 text-ink placeholder:text-muted/70 focus:outline-none"
+        />
+        <button
+          type="submit"
+          disabled={disabled || !value.trim()}
+          aria-label={tr("Gửi câu hỏi", "Send question")}
+          className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-sage text-white transition-[background-color,transform,opacity] duration-200 ease-soft hover:bg-sage-dark active:scale-95 disabled:opacity-40"
+        >
+          {sending
+            ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden="true" />
+            : <Icon name="send" size={18} strokeWidth={2.1} />}
+        </button>
+      </form>
+      <p className="mx-auto mt-2 max-w-[760px] text-center text-xs text-muted">{hint}</p>
     </div>
   );
 }

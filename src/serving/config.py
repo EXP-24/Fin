@@ -55,6 +55,9 @@ class Settings:
         self.groq_api_key = _env("GROQ_API_KEY", "")
         self.groq_model = _env("GROQ_MODEL", "llama-3.3-70b-versatile")
 
+        # --- Google sign-in (OAuth client id from Google Cloud; empty = disabled) ---
+        self.google_client_id = _env("GOOGLE_CLIENT_ID", "").strip()
+
         # --- Infrastructure ---
         self.database_url = _env(
             "DATABASE_URL",

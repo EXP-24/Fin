@@ -53,8 +53,12 @@ class UserRow(Base):
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: uuid.uuid4().hex)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="guest")  # guest | member
-    username: Mapped[str | None] = mapped_column(String(64), unique=True, index=True, nullable=True)
-    password_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Login identifier: the account's email (lower case). Older accounts may hold a
+    # plain username from before email sign-in; they can still log in with it.
+    username: Mapped[str | None] = mapped_column(String(254), unique=True, index=True, nullable=True)
+    password_hash: Mapped[str | None] = mapped_column(Text, nullable=True)  # NULL: Google-only account
+    google_sub: Mapped[str | None] = mapped_column(String(64), unique=True, index=True, nullable=True)
+    display_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
@@ -117,6 +121,7 @@ class MessageRow(Base):
     role: Mapped[str] = mapped_column(String(12))
     content: Mapped[str] = mapped_column(Text)
     citations: Mapped[list] = mapped_column(JSONB, default=list)
+    mode: Mapped[str | None] = mapped_column(String(16), nullable=True)  # assistant answer branch
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
     session: Mapped[SessionRow] = relationship(back_populates="messages")
@@ -157,6 +162,12 @@ class Database:
             conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS username VARCHAR(64)")
             conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT")
             conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_username ON users (username)")
+            # Email sign-in (usernames grow to email length) and Google sign-in.
+            conn.exec_driver_sql("ALTER TABLE users ALTER COLUMN username TYPE VARCHAR(254)")
+            conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub VARCHAR(64)")
+            conn.exec_driver_sql("ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name VARCHAR(120)")
+            conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_google_sub ON users (google_sub)")
+            conn.exec_driver_sql("ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS mode VARCHAR(16)")
             # Legacy sessions stay unowned (NULL); NEVER assign them to the first guest.
             conn.exec_driver_sql(
                 "ALTER TABLE sessions "
@@ -201,7 +212,15 @@ class Database:
             u = s.get(UserRow, user_id)
             if u is None:
                 return None
-            return {"id": u.id, "status": u.status, "username": u.username}
+            return self._user_dict(u)
+
+    @staticmethod
+    def _user_dict(u: UserRow) -> dict:
+        return {
+            "id": u.id, "status": u.status, "username": u.username,
+            "display_name": u.display_name,
+            "has_password": bool(u.password_hash), "google": bool(u.google_sub),
+        }
 
     def get_credentials(self, username: str) -> dict | None:
         with self._Session() as s:
@@ -221,7 +240,30 @@ class Database:
                 s.add(u)
             u.status, u.username, u.password_hash = "member", username, password_hash
             s.flush()
-            return {"id": u.id, "status": u.status, "username": u.username}
+            return self._user_dict(u)
+
+    def login_google(self, sub: str, email: str, name: str | None,
+                     guest_user_id: str | None = None) -> dict:
+        """Find or create the member for a verified Google identity.
+
+        Lookup order: the Google account id, then the (Google-verified) email, which
+        links Google to an existing email+password account. A new account upgrades
+        the current guest in place so their sessions stay theirs."""
+        with self._Session.begin() as s:
+            u = s.scalar(select(UserRow).where(UserRow.google_sub == sub))
+            if u is None:
+                u = s.scalar(select(UserRow).where(UserRow.username == email))
+                if u is None:
+                    u = s.get(UserRow, guest_user_id) if guest_user_id else None
+                    if u is None or u.status != "guest":
+                        u = UserRow()
+                        s.add(u)
+                    u.status, u.username = "member", email
+                u.google_sub = sub
+            if name and not u.display_name:
+                u.display_name = name[:120]
+            s.flush()
+            return self._user_dict(u)
 
     def session_belongs_to(self, sid: str, user_id: str) -> bool:
         with self._Session() as s:
@@ -356,11 +398,12 @@ class Database:
             return [self._msg_dict(r) for r in rows]
 
     def append_message(
-        self, sid: str, role: str, content: str, citations: list | None = None
+        self, sid: str, role: str, content: str, citations: list | None = None,
+        mode: str | None = None,
     ) -> dict:
         with self._Session.begin() as s:
             row = MessageRow(
-                session_id=sid, role=role, content=content, citations=citations or []
+                session_id=sid, role=role, content=content, citations=citations or [], mode=mode
             )
             s.add(row)
             s.flush()
@@ -372,5 +415,6 @@ class Database:
             "role": row.role,
             "content": row.content,
             "citations": row.citations or [],
+            "mode": row.mode,
             "created_at": _iso(row.created_at),
         }

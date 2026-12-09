@@ -1,57 +1,58 @@
-// Tiny API client for the Finsight backend. All paths are same-origin and
-// proxied to FastAPI by Vite in development (see vite.config.js).
+// Tiny API client for the Finsight backend. All paths are same-origin (Vite proxies
+// /api to FastAPI in development; Caddy does it in production).
 
 const BASE = "/api";
-let guestBootstrap = null;
+let identityPromise = null;
 
-// One bootstrap for all concurrent requests in this browser tab.
-async function ensureGuest() {
-  if (!guestBootstrap) {
-    guestBootstrap = fetch(`${BASE}/auth/guest`, {
-      method: "POST",
-      credentials: "same-origin",
-    }).then(async (res) => {
-      const result = await res.json();
-      if (!res.ok) throw new Error(result?.detail || "Guest initialization failed");
-      return result;
-    }).catch((error) => {
-      guestBootstrap = null;  // permit retry on next action
-      throw error;
-    });
+// One guest bootstrap for all concurrent requests in this tab. Every visitor has an
+// identity (guest or member) carried by an HttpOnly cookie plus a CSRF token.
+function ensureIdentity() {
+  if (!identityPromise) {
+    identityPromise = fetch(`${BASE}/auth/guest`, { method: "POST", credentials: "same-origin" })
+      .then(async (res) => {
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(body?.detail || "Không khởi tạo được phiên làm việc.");
+        return body;
+      })
+      .catch((error) => {
+        identityPromise = null; // allow a retry on the next action
+        throw error;
+      });
   }
-  return guestBootstrap;
+  return identityPromise;
+}
+
+export class ApiError extends Error {
+  constructor(message, status) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function errorMessage(data, status) {
+  const detail = data?.detail;
+  if (Array.isArray(detail)) {
+    // FastAPI validation errors: keep the readable part ("Value error, Email không hợp lệ.")
+    return detail.map((d) => String(d.msg || "").replace(/^Value error,\s*/i, "")).join(" ");
+  }
+  if (typeof detail === "string" && detail) return detail;
+  return `Yêu cầu thất bại (${status}).`;
 }
 
 async function request(path, options = {}) {
-  const guest = path === "/health" ? null : await ensureGuest();
+  const needsIdentity = !path.startsWith("/auth/config") && path !== "/health";
+  const identity = needsIdentity ? await ensureIdentity() : null;
   const method = (options.method || "GET").toUpperCase();
   const headers = new Headers(options.headers || {});
-  if (guest && !["GET", "HEAD", "OPTIONS"].includes(method)) {
-    headers.set("X-FinAI-CSRF", guest.csrf_token);
+  if (identity && !["GET", "HEAD", "OPTIONS"].includes(method)) {
+    headers.set("X-FinAI-CSRF", identity.csrf_token);
   }
-  const res = await fetch(`${BASE}${path}`, {
-    ...options, headers, credentials: "same-origin",
-  });
-  if (res.status === 401) guestBootstrap = null;
+  const res = await fetch(`${BASE}${path}`, { ...options, headers, credentials: "same-origin" });
+  if (res.status === 401 && needsIdentity) identityPromise = null;
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    if (Array.isArray(data?.detail)) {
-      throw new Error(data.detail.map((item) => item.msg).join("; "));
-    }
-    const message = data?.detail || `Request failed (${res.status})`;
-    const error = new Error(typeof message === "string" ? message : JSON.stringify(message));
-    error.status = res.status;
-    throw error;
-  }
+  if (!res.ok) throw new ApiError(errorMessage(data, res.status), res.status);
   return data;
-}
-
-// login/register replace the cookie; adopt the identity (and CSRF token) they return.
-async function startMember(path, username, password) {
-  const identity = await request(path, json({ username, password }));
-  guestBootstrap = Promise.resolve(identity);
-  return identity;
 }
 
 const json = (body) => ({
@@ -60,34 +61,44 @@ const json = (body) => ({
   body: JSON.stringify(body),
 });
 
+// login / register / Google replace the cookie: adopt the identity (and CSRF token) they return.
+async function become(path, body) {
+  const identity = await request(path, json(body));
+  identityPromise = Promise.resolve(identity);
+  return identity;
+}
+
 export const api = {
-  // Current identity: {user_id, status: "guest" | "member", username, csrf_token}.
-  me: () => ensureGuest(),
-  login: (username, password) => startMember("/auth/login", username, password),
-  register: (username, password) => startMember("/auth/register", username, password),
+  // {user_id, status: "guest"|"member", email, display_name, has_password, google, csrf_token}
+  me: () => ensureIdentity(),
+  authConfig: () => request("/auth/config"),
+  login: (email, password) => become("/auth/login", { email, password }),
+  register: (email, password) => become("/auth/register", { email, password }),
+  loginGoogle: (credential) => become("/auth/google", { credential }),
   logout: async () => {
     await request("/auth/logout", { method: "POST" });
-    guestBootstrap = null;  // next request starts a fresh guest
+    identityPromise = null; // the next request starts a fresh guest
   },
-  health: () => request("/health"),
 
   listSessions: () => request("/sessions"),
-  createSession: (name, description) =>
-    request("/sessions", json({ name, description })),
+  createSession: (name, description = "") => request("/sessions", json({ name, description })),
   getSession: (id) => request(`/sessions/${id}`),
   deleteSession: (id) => request(`/sessions/${id}`, { method: "DELETE" }),
 
   listDocuments: (id) => request(`/sessions/${id}/documents`),
-  getDocument: (id, docId) => request(`/sessions/${id}/documents/${docId}`),
   getValidation: (id, docId) => request(`/sessions/${id}/documents/${docId}/validation`),
   uploadDocument: (id, file) => {
     const form = new FormData();
     form.append("file", file);
     return request(`/sessions/${id}/documents`, { method: "POST", body: form });
   },
-  deleteDocument: (id, docId) =>
-    request(`/sessions/${id}/documents/${docId}`, { method: "DELETE" }),
+  deleteDocument: (id, docId) => request(`/sessions/${id}/documents/${docId}`, { method: "DELETE" }),
 
   getHistory: (id) => request(`/sessions/${id}/chat`),
+  // -> {answer, citations: [{rank, doc_id, doc_name, page, score, snippet}], mode}
   ask: (id, question) => request(`/sessions/${id}/chat`, json({ question })),
 };
+
+// The sidebar lists sessions; pages that create or delete one ask it to reload.
+export const SESSIONS_CHANGED = "finsight:sessions";
+export const notifySessionsChanged = () => window.dispatchEvent(new Event(SESSIONS_CHANGED));
