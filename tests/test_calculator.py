@@ -80,11 +80,13 @@ def test_refuses_instead_of_guessing(docs, q):
     assert try_calculate(q, docs) is None
 
 
-def test_refuses_when_documents_disagree():
-    """Two companies in one session: same year, different values -> ambiguous -> refuse."""
+def test_asks_when_documents_disagree():
+    """Two companies in one session: same year, different values -> never guess, ask which one."""
+    from src.analysis import AmbiguousCompany
     other = REPORT.replace("1.500.000", "9.999.000")
     docs = [_analysis(), _analysis(other, name="other_2023_consolidated.md", doc_id="d2")]
-    assert try_calculate("Chênh lệch tổng tài sản giữa năm 2023 và năm 2022?", docs) is None
+    with pytest.raises(AmbiguousCompany):
+        try_calculate("Chênh lệch tổng tài sản giữa năm 2023 và năm 2022?", docs)
 
 
 def test_scope_follows_the_question():
@@ -106,3 +108,66 @@ def test_prior_column_of_next_years_report_fills_a_missing_year():
     docs = [_analysis()]  # the 2023 report also carries 2022 in its prior column
     c = try_calculate("Chênh lệch lợi nhuận trước thuế giữa năm 2023 và năm 2022?", docs)
     assert c is not None and c.result == (325_000 - 235_000) * 10**6
+
+
+@pytest.mark.parametrize("q", [
+    "Doanh thu thuần năm 2023 tăng bao nhiêu phần trăm so với năm 2022?",
+    "Chênh lệch tổng tài sản giữa năm 2023 và năm 2022 là bao nhiêu tỷ đồng?",
+])
+def test_headline_is_its_own_paragraph(docs, q):
+    # Markdown joins lines separated by a single newline, which glued the bold
+    # headline and the detail sentence into one run-on line.
+    lines = format_calculation(try_calculate(q, docs)).split("\n")
+    assert lines[0].startswith("**") and lines[0].endswith("**")
+    assert lines[1] == "" and lines[2]
+
+
+# ----------------------------------------------------------- several companies
+def _other_company(name="bctc_xyz_2023.md", doc_id="d2"):
+    # Same layout, different numbers: revenue 3.000.000 / 2.500.000 (million VND).
+    md = REPORT.replace("2.400.000", "3.000.000").replace("2.100.000", "2.500.000")
+    return _analysis(md, 2023, name, doc_id)
+
+
+@pytest.fixture()
+def two_companies():
+    return [_analysis(name="bctc_abc_2023.md"), _other_company()]
+
+
+def test_company_of_filename():
+    from src.analysis import company_of
+    assert company_of("BCTC_hop_nhat_VNM_2023.pdf")[0] == "VNM"
+    assert company_of("bctc abc 2023.md")[0] == "ABC"
+    assert company_of("Bao cao tai chinh Vinamilk 2023.pdf")[0] == "Vinamilk"
+    assert company_of("bao_cao_tai_chinh_hop_nhat_2023.pdf") is None
+
+
+@pytest.mark.parametrize("q, expected", [
+    ("Doanh thu thuần năm 2023 của ABC tăng bao nhiêu phần trăm so với năm 2022?", "+14,29%"),
+    ("Doanh thu thuần năm 2023 của xyz tăng bao nhiêu phần trăm so với năm 2022?", "+20%"),
+])
+def test_named_company_is_used(two_companies, q, expected):
+    c = try_calculate(q, two_companies)
+    assert c is not None and expected in format_calculation(c)
+    assert {i.doc_name for i in c.inputs} == {"bctc_abc_2023.md" if "ABC" in q else "bctc_xyz_2023.md"}
+
+
+def test_unnamed_company_asks_which_one(two_companies):
+    from src.analysis import AmbiguousCompany, format_company_question
+    with pytest.raises(AmbiguousCompany) as exc:
+        try_calculate("Doanh thu thuần năm 2023 tăng bao nhiêu phần trăm so với năm 2022?", two_companies)
+    assert exc.value.companies == ["ABC", "XYZ"]
+    assert "**ABC**" in format_company_question(exc.value)
+
+
+def test_unidentifiable_clash_still_falls_back(docs):
+    # Two reports disagree but their filenames name no company: leave it to RAG.
+    pair = [_analysis(name="bao_cao_2023.md"), _other_company(name="bao_cao_tai_chinh_2023.md")]
+    assert try_calculate("Doanh thu thuần năm 2023 tăng bao nhiêu phần trăm so với năm 2022?", pair) is None
+
+
+def test_same_company_two_years_is_not_ambiguous():
+    # The 2023 report's prior-year column and the 2022 report agree: no question needed.
+    docs = [_analysis(name="bctc_abc_2023.md"), _analysis(name="bctc_abc_2022.md", doc_id="d2")]
+    c = try_calculate("Doanh thu thuần năm 2023 tăng bao nhiêu phần trăm so với năm 2022?", docs)
+    assert c is not None and "+14,29%" in format_calculation(c)

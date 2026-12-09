@@ -17,7 +17,7 @@ import re
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from src.analysis import format_calculation, try_calculate
+from src.analysis import AmbiguousCompany, format_calculation, format_company_question, try_calculate
 from src.rag import RAGPipeline
 from src.rag.llm import LLMError
 
@@ -92,12 +92,20 @@ def ask(
     # code from the extracted facts (never by the LLM). Anything the calculator is not
     # sure about returns None and falls through to retrieval + LLM as before.
     calc = None
+    ambiguous: AmbiguousCompany | None = None
     try:
         calc = try_calculate(payload.question, _session_analyses(sid, db, files))
+    except AmbiguousCompany as exc:
+        ambiguous = exc  # several companies, none named: ask instead of guessing
     except Exception:  # noqa: BLE001 - the calculator must never break chat
         logger.exception("Calculator failed; falling back to RAG")
 
-    if calc is not None:
+    if ambiguous is not None:
+        logger.info("Asked which company for %r (%s)", payload.question[:80], ambiguous)
+        answer = format_company_question(ambiguous)
+        citations = []
+        mode = "clarify"
+    elif calc is not None:
         logger.info("Answered %r with the calculator (%s)", payload.question[:80], calc.kind)
         answer = format_calculation(calc)
         citations = [Citation(**c) for c in calc.citations()]
