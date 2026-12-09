@@ -26,6 +26,11 @@ const MODES = {
     label: ["Ngoài phạm vi", "Out of scope"],
     hint: ["Finsight chỉ hỗ trợ câu hỏi về tài chính.", "Finsight only answers finance questions."],
   },
+  clarify: {
+    icon: "info", tone: "bg-honey-soft text-honey-ink",
+    label: ["Cần làm rõ", "Needs clarification"],
+    hint: ["Phiên có báo cáo của nhiều công ty: hãy ghi rõ tên công ty.", "Reports of several companies here: name the company."],
+  },
   not_found: {
     icon: "search", tone: "bg-honey-soft text-honey-ink",
     label: ["Không tìm thấy trong tài liệu", "Not found in your documents"],

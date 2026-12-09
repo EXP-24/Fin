@@ -156,7 +156,63 @@ class Calculation:
 # --------------------------------------------------------------------------- #
 
 class _Ambiguous(Exception):
-    pass
+    """Several documents give different values for the same line item and year."""
+
+    def __init__(self, doc_names: list[str] | None = None) -> None:
+        super().__init__("ambiguous")
+        self.doc_names = doc_names or []
+
+
+class AmbiguousCompany(Exception):
+    """The session holds reports of several companies and the question names none.
+
+    Raised instead of guessing (or letting the LLM mix the companies' figures);
+    the caller asks the user which company they mean.
+    """
+
+    def __init__(self, companies: list[str]) -> None:
+        super().__init__(", ".join(companies))
+        self.companies = companies
+
+
+# Words in report filenames that say what the file is, not whose it is.
+_GENERIC_NAME_WORDS = frozenset("""
+    bctc bc bao cao tai chinh hop nhat rieng le nam quy ban nien kiem toan da soat xet
+    report reports financial financials statement statements annual quarterly interim
+    consolidated separate audited reviewed fs ar final draft copy sua doi ban v vi en vn
+    cong ty co phan ctcp tong tap doan ngan hang tmcp jsc corp corporation group company
+    q1 q2 q3 q4 h1 h2 6t 9t 6m 9m tt200 trieu dong vnd docx pdf md json word the of and
+""".split())
+
+
+def company_of(doc_name: str) -> tuple[str, set[str]] | None:
+    """Best-effort company name from a report's filename: (display, match tokens).
+
+    "BCTC_hop_nhat_VNM_2023.pdf" -> ("VNM", {"vnm"}); "bctc abc 2023.md" -> ("ABC", {"abc"}).
+    None when the filename carries no company (e.g. "bao_cao_tai_chinh_2023.pdf").
+    """
+    stem = re.sub(r"\.[A-Za-z0-9]{1,5}$", "", doc_name)
+    words = [w for w in re.split(r"[^0-9A-Za-zÀ-ỹ]+", stem) if w]
+    keep = [w for w in words if not w.isdigit() and len(w) >= 2 and _norm(w) not in _GENERIC_NAME_WORDS
+            and not re.fullmatch(r"(?:19|20)\d{2}\w*|\d+\w{0,2}", _norm(w))]
+    if not keep:
+        return None
+    display = " ".join(w.upper() if len(w) <= 4 and w.islower() else w for w in keep)
+    return display, {_norm(w) for w in keep}
+
+
+def _named_in(nq: str, tokens: set[str]) -> bool:
+    return any(re.search(r"(?<![a-z0-9])" + re.escape(t) + r"(?![a-z0-9])", nq) for t in tokens)
+
+
+def _narrow_to_named_company(nq: str, analyses: list[dict]) -> list[dict]:
+    """Keep only the reports of the company the question names, if it names one."""
+    named = []
+    for a in analyses:
+        company = company_of(a.get("doc_name", ""))
+        if company and _named_in(nq, company[1]):
+            named.append(a)
+    return named or analyses
 
 
 class FactIndex:
@@ -182,8 +238,8 @@ class FactIndex:
             same = [r for r in cands if r["column"] == column]
             if same:
                 values = {r["value"] for r in same}
-                if len(values) > 1:
-                    raise _Ambiguous  # several documents disagree (e.g. different companies)
+                if len(values) > 1:  # several documents disagree (e.g. different companies)
+                    raise _Ambiguous(sorted({r["doc_name"] for r in same}))
                 r = same[0]
                 return CalcInput(label=r["label"], statement=statement, code=code, year=year, value=r["value"],
                                  raw=r["raw"], unit_mult=r["unit_mult"], doc_id=r["doc_id"], doc_name=r["doc_name"],
@@ -249,6 +305,7 @@ def try_calculate(question: str, analyses: list[dict]) -> Calculation | None:
         return None  # several tickers -> multi-company question
     if len(_ENTITY_RE.findall(nq)) >= 2:
         return None
+    analyses = _narrow_to_named_company(nq, analyses)
 
     years = _ordered_years(question)
     is_growth = any(k in nq for k in _GROWTH_KW) or ("%" in question and any(k in nq for k in _DIFF_KW))
@@ -366,8 +423,22 @@ def try_calculate(question: str, analyses: list[dict]) -> Calculation | None:
                 (1_000_000, "triệu đồng") if mag >= 1_000_000 else (1, "đồng")
             )
         return calc
-    except _Ambiguous:
+    except _Ambiguous as exc:
+        companies = sorted({c[0] for c in map(company_of, exc.doc_names) if c})
+        if len(companies) >= 2:
+            raise AmbiguousCompany(companies) from None
         return None
+
+
+def format_company_question(err: AmbiguousCompany) -> str:
+    names = ", ".join(f"**{c}**" for c in err.companies)
+    example = err.companies[0]
+    return (
+        f"Phiên này có báo cáo của nhiều công ty ({names}) với số liệu khác nhau, "
+        "nên mình chưa biết nên tính cho công ty nào.\n\n"
+        f"Bạn ghi rõ tên công ty trong câu hỏi nhé, ví dụ: _\"Doanh thu thuần năm 2023 của {example} "
+        "tăng bao nhiêu phần trăm so với 2022?\"_"
+    )
 
 
 def _terms_text(terms: list[tuple[str, str, int]]) -> str:
@@ -405,12 +476,14 @@ def format_calculation(c: Calculation) -> str:
         lines.append(head)
         a, b = c.extra["a"], c.extra["b"]
         if c.result != 0:
+            lines.append("")  # own paragraph: Markdown joins single newlines
             lines.append(f"Năm {a} {sign} năm {b} {_money(abs(c.result), c.money_unit, c.money_unit_name)} "
                          f"(= {_fmt_int(abs(c.result))} đồng).")
     elif c.kind == "growth":
         pct = c.result * 100
         lines.append(f"**{c.title}: {'+' if pct > 0 else ''}{_fmt_dec(pct)}%**")
         delta = c.extra["delta"]
+        lines.append("")
         lines.append(f"Giá trị {'tăng' if delta > 0 else 'giảm'} {_fmt_int(abs(delta))} đồng "
                      f"(từ năm {c.extra['from']} sang năm {c.extra['to']}).")
     else:

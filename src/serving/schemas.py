@@ -59,7 +59,7 @@ class Citation(BaseModel):
 
 
 # How an answer was produced, for the UI's provenance label.
-AnswerMode = Literal["calculator", "rag", "chat", "out_of_scope", "not_found"]
+AnswerMode = Literal["calculator", "rag", "chat", "out_of_scope", "not_found", "clarify"]
 
 
 class ChatMessage(BaseModel):
